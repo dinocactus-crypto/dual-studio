@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="obsidian" data-frost="on">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#111210" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>DualStudio · 雅思精修工坊 &amp; BCIT BMET 工程库</title>
+  <link rel="stylesheet" href="styles.css?v=20261208g" />
+</head>
+<body>
+
+  <!-- 1. 护眼胶片纸感微噪点层 -->
+  <div class="film-grain" aria-hidden="true"></div>
+
+  <!-- 2. 雨天玻璃窗边缘起雾氤氲层 & 晴天柔和丁达尔暖阳束层 -->
+  <div class="window-mist-overlay hidden" id="windowMistOverlay" aria-hidden="true"></div>
+  <div class="sunbeam-overlay hidden" id="sunbeamOverlay" aria-hidden="true"></div>
+
+  <!-- 3. 全景时令与节日物理画布（雪花 / 雨珠 / 暖阳微尘 / 跨年空中烟花 / 春节孔明灯星火 / 打字震落微霜） -->
+  <canvas id="atmosCanvas" class="snow-canvas" aria-hidden="true"></canvas>
+
+  <!-- 全局轻提示容器 -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <!-- ================= 顶部全局导航：灵动变形 Doodle + 专属节日挂饰 + 天气/静默图标 ================= -->
+  <header class="topbar" id="mainTopbar">
+
+    <!-- 🎄 圣诞专属：垂坠电线弧度 + 彩色水滴玻璃灯泡串 -->
+    <div class="holiday-stage-xmas hidden" id="stageXmasLights" aria-hidden="true">
+      <svg class="xmas-wire-svg" viewBox="0 0 1200 28" preserveAspectRatio="none">
+        <path d="M0,2 Q75,20 150,4 T300,4 T450,4 T600,4 T750,4 T900,4 T1050,4 T1200,2" fill="none" stroke="rgba(180,190,180,0.35)" stroke-width="1.2" />
+      </svg>
+      <div class="xmas-bulbs-row">
+        <i class="bulb b-gold"></i><i class="bulb b-red"></i><i class="bulb b-green"></i><i class="bulb b-ice"></i>
+        <i class="bulb b-gold"></i><i class="bulb b-red"></i><i class="bulb b-green"></i><i class="bulb b-ice"></i>
+        <i class="bulb b-gold"></i><i class="bulb b-red"></i><i class="bulb b-green"></i><i class="bulb b-ice"></i>
+        <i class="bulb b-gold"></i><i class="bulb b-red"></i>
+      </div>
+    </div>
+
+    <!-- 🎆 跨年专属：香槟鎏金星河呼吸灯带 -->
+    <div class="holiday-stage-newyear hidden" id="stageNewYearShimmer" aria-hidden="true"></div>
+
+    <!-- 🏮 春节专属：左右成对摇曳的暖红流苏小宫灯 -->
+    <div class="holiday-stage-cny hidden" id="stageCnyLanterns" aria-hidden="true">
+      <div class="cny-lantern-pair left-pair">
+        <svg class="lantern-svg swing-a" viewBox="0 0 36 56">
+          <line x1="18" y1="0" x2="18" y2="9" stroke="#F3C669" stroke-width="1.5" />
+          <rect x="12" y="8" width="12" height="3" rx="1" fill="#F3C669" />
+          <ellipse cx="18" cy="23" rx="13" ry="12" fill="#D93829" stroke="#F3C669" stroke-width="1.2" />
+          <ellipse cx="18" cy="23" rx="6.5" ry="12" fill="none" stroke="rgba(243,198,105,0.55)" stroke-width="0.9" />
+          <rect x="12" y="34" width="12" height="3" rx="1" fill="#F3C669" />
+          <path d="M15 37 V51 M18 37 V54 M21 37 V51" stroke="#F3C669" stroke-width="1.2" stroke-linecap="round" />
+        </svg>
+        <svg class="lantern-svg sm swing-b" viewBox="0 0 36 56">
+          <line x1="18" y1="0" x2="18" y2="9" stroke="#F3C669" stroke-width="1.5" />
+          <ellipse cx="18" cy="23" rx="12" ry="11" fill="#E04838" stroke="#F3C669" stroke-width="1.2" />
+          <path d="M16 34 V48 M18 34 V51 M20 34 V48" stroke="#F3C669" stroke-width="1.2" stroke-linecap="round" />
+        </svg>
+      </div>
+      <div class="cny-lantern-pair right-pair">
+        <svg class="lantern-svg sm swing-b" viewBox="0 0 36 56">
+          <line x1="18" y1="0" x2="18" y2="9" stroke="#F3C669" stroke-width="1.5" />
+          <ellipse cx="18" cy="23" rx="12" ry="11" fill="#E04838" stroke="#F3C669" stroke-width="1.2" />
+          <path d="M16 34 V48 M18 34 V51 M20 34 V48" stroke="#F3C669" stroke-width="1.2" stroke-linecap="round" />
+        </svg>
+        <svg class="lantern-svg swing-a" viewBox="0 0 36 56">
+          <line x1="18" y1="0" x2="18" y2="9" stroke="#F3C669" stroke-width="1.5" />
+          <rect x="12" y="8" width="12" height="3" rx="1" fill="#F3C669" />
+          <ellipse cx="18" cy="23" rx="13" ry="12" fill="#D93829" stroke="#F3C669" stroke-width="1.2" />
+          <ellipse cx="18" cy="23" rx="6.5" ry="12" fill="none" stroke="rgba(243,198,105,0.55)" stroke-width="0.9" />
+          <rect x="12" y="34" width="12" height="3" rx="1" fill="#F3C669" />
+          <path d="M15 37 V51 M18 37 V54 M21 37 V51" stroke="#F3C669" stroke-width="1.2" stroke-linecap="round" />
+        </svg>
+      </div>
+    </div>
+
+    <!-- Google 主页风格：随模式、天气与节日灵动变形的标志 -->
+    <div class="topbar-brand" id="kineticBrandTrigger" role="button" tabindex="0" title="点我一下触发小彩蛋 ✨">
+      <div class="kinetic-doodle" id="kineticDoodle" data-state="entering" data-holiday="none">
+        <svg class="doodle-svg" viewBox="0 0 48 36" fill="none" aria-hidden="true">
+          <ellipse class="d-glow" cx="24" cy="31" rx="14" ry="3" />
+          <circle class="d-orb orb-1" cx="10" cy="18" r="3.6" />
+          <circle class="d-orb orb-2" cx="19" cy="18" r="3.6" />
+          <circle class="d-orb orb-3" cx="29" cy="18" r="3.6" />
+          <circle class="d-orb orb-4" cx="38" cy="18" r="3.6" />
+          <path class="d-glyph glyph-quill" d="M24 5 L33 19 L27 29 L21 29 L15 19 Z M24 5 L24 19" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          <circle class="d-quill-hole" cx="24" cy="19.5" r="1.8" />
+          <rect class="d-glyph glyph-cards-back" x="14" y="8" width="21" height="16" rx="3" stroke-width="1.6" transform="rotate(-7 24 16)" />
+          <rect class="d-glyph glyph-cards-front" x="14" y="10" width="21" height="16" rx="3" stroke-width="1.8" />
+          <path class="d-glyph glyph-ecg" d="M4 19 H13 L16.5 12 L21 27 L25.5 7 L29.5 23 L33 19 H44" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+
+          <g class="d-snowflake">
+            <path d="M39 7 V13 M36 10 H42 M37 8 L41 12 M41 8 L37 12" stroke-width="1.3" stroke-linecap="round" />
+          </g>
+
+          <!-- 节日限定 Google Doodle 徽饰 -->
+          <g class="d-holiday-ornament orn-xmas">
+            <path d="M31 11 C34 3, 41 3, 44 9 Z" fill="#E04F44" />
+            <rect x="30.5" y="9.5" width="13" height="2.8" rx="1.4" fill="#F8F4EC" />
+            <circle cx="44.5" cy="8.5" r="2.1" fill="#F8F4EC" />
+          </g>
+          <g class="d-holiday-ornament orn-newyear">
+            <path d="M39 3 L40.5 8.2 L45.5 9.6 L40.5 11 L39 16.2 L37.5 11 L32.5 9.6 L37.5 8.2 Z" fill="#FFD166" />
+          </g>
+          <g class="d-holiday-ornament orn-cny">
+            <line x1="39" y1="2" x2="39" y2="5.5" stroke="#FFD166" stroke-width="1.3" />
+            <ellipse cx="39" cy="9.5" rx="4.8" ry="4" fill="#E03E36" stroke="#FFD166" stroke-width="1" />
+            <line x1="39" y1="13.5" x2="39" y2="17" stroke="#FFD166" stroke-width="1.3" />
+          </g>
+        </svg>
+      </div>
+
+      <div class="brand-text-col">
+        <div class="brand-title-row">
+          <span class="brand-title">Dual<span class="brand-serif-italic">Studio</span></span>
+          <span class="brand-dot" id="brandAccentDot"></span>
+          <span class="holiday-mini-tag hidden" id="holidayMiniTag"></span>
+        </div>
+        <div class="brand-whisper" id="doodleWhisper">❄️ 冬日静心研习中</div>
+      </div>
+    </div>
+
+    <nav class="mode-switcher" aria-label="核心工作区模式切换">
+      <button type="button" class="mode-tab active" data-mode="ielts">
+        <span class="tab-icon">✒️</span>
+        <span>雅思精修工坊</span>
+        <span class="priority-pill p-now">主力</span>
+      </button>
+      <button type="button" class="mode-tab hidden" data-mode="vault">
+        <span class="tab-icon">🗂️</span>
+        <span>沉淀自测库</span>
+        <span class="count-badge" id="navVaultCount">0</span>
+      </button>
+      <button type="button" class="mode-tab" data-mode="bmet">
+        <span class="tab-icon">🫀</span>
+        <span>BCIT BMET 工程库</span>
+        <span class="priority-pill p-later">5063DIPMA</span>
+      </button>
+    </nav>
+
+    <div class="topbar-actions">
+      <div class="weather-pair-group">
+        <button type="button" class="atmos-pill" id="btnOpenWeatherModal" title="切换同步城市（Surrey / Burnaby 等）、冰霜特效与节日彩蛋">
+          <span id="localWeatherIcon">🌧️</span>
+          <span id="localWeatherLabel">Surrey</span>
+        </button>
+        <!-- 静默小图标（无文字，映射四川攀枝花天气与昼夜） -->
+        <button type="button" class="silent-pzh-dot" id="pzhSilentBadge" aria-label="远方天气图标">
+          <span id="pzhWeatherGlyph">☀️</span>
+        </button>
+      </div>
+
+      <button type="button" class="atmos-pill" id="btnCycleTheme" title="切换护眼材质配色（曜石暖夜 / 松烟深林 / 暖砂羊皮纸）">
+        <span id="themeIcon">🌙</span>
+        <span id="themeLabel">曜石暖夜</span>
+      </button>
+
+      <button type="button" class="channel-btn" id="btnOpenSyncModal" title="配置手机 ⇄ 电脑双向自动云同步">
+        <span class="status-indicator" id="cloudSyncDot"></span>
+        <span id="cloudSyncLabel">☁️ 手机云同步</span>
+      </button>
+
+      <button type="button" class="channel-btn" id="btnOpenApiSettings" title="切换免 Key 模式或配置免费 Gemini API Key">
+        <span class="status-indicator" id="channelDot"></span>
+        <span id="channelLabel">免 Key 半自动</span>
+        <span class="gear-icon">⚙</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- =========================================================================
+       MODE 1: ✍️ 雅思写作 & 口语工坊
+       ========================================================================= -->
+  <main class="workspace-view active" id="view-ielts">
+
+    <section class="editorial-ribbon">
+      <div class="ribbon-copy">
+        <span class="ribbon-kicker" id="ribbonKickerText">EDITORIAL ATELIER · BAND UPGRADE</span>
+        <h2 class="ribbon-headline">
+          Untangle messy thoughts into <span class="serif-em">clear academic prose.</span>
+        </h2>
+      </div>
+
+      <div class="untangle-loom-card" id="untangleLoomCard" title="三线合一进度仪：随着你完成『审题 -> 达标 -> 精修』，三条散线会依次点亮收束成清晰定稿">
+        <div class="loom-labels-left">
+          <span class="loom-step-tag" id="loomTag1" data-jump-step="ideas">① 审题破题</span>
+          <span class="loom-step-tag" id="loomTag2" data-jump-step="editor">② 字数达标</span>
+          <span class="loom-step-tag" id="loomTag3" data-jump-step="review">③ 考官精修</span>
+        </div>
+
+        <svg class="untangle-strands-svg" viewBox="0 0 230 48" fill="none" aria-hidden="true">
+          <path class="strand s-a" id="loomStrand1" d="M2 9 C 62 9, 88 36, 146 24 C 182 17, 204 24, 226 24" />
+          <path class="strand s-b" id="loomStrand2" d="M2 24 C 55 37, 98 11, 146 24 C 182 24, 204 24, 226 24" />
+          <path class="strand s-c" id="loomStrand3" d="M2 39 C 68 37, 94 15, 146 24 C 182 30, 204 24, 226 24" />
+          <circle class="strand-node" id="loomCenterNode" cx="146" cy="24" r="4" />
+          <circle class="strand-end" id="loomEndNode" cx="224" cy="24" r="3.2" />
+        </svg>
+
+        <span class="loom-label-right" id="loomRightStatus">待理顺</span>
+      </div>
+    </section>
+
+    <section class="subbar">
+      <div class="subbar-left">
+        <div class="task-seg" role="tablist" aria-label="题型选择">
+          <button type="button" class="task-btn active" data-task="t2">📝 Task 2 大作文</button>
+          <button type="button" class="task-btn" data-task="t1">📊 Task 1 图表小作文</button>
+          <button type="button" class="task-btn" data-task="speaking">🗣️ 口语改错 + 关键词卡</button>
+          <button type="button" class="task-btn corpus-tab-btn" data-task="corpus">
+            🧩 语块库 &amp; 造句判分
+            <span class="inline-count-pill" id="corpusTodoBadge">0</span>
+          </button>
+          <button type="button" class="task-btn corpus-tab-btn" data-task="errlog">
+            📒 纠错复盘本
+            <span class="inline-count-pill" id="errorLogCountBadge">0</span>
+          </button>
+        </div>
+
+        <div class="band-selector-wrap">
+          <label for="targetBandSelect">档位</label>
+          <select id="targetBandSelect" class="clean-select">
+            <option value="6.0-6.5" selected>稳扎 6.0–6.5（只改错 · 不润色）</option>
+            <option value="6.5-7.0">保 6.5 争 7.0（连两篇 6.5 后启用）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="subbar-right" id="ieltsDraftSubbarRight">
+        <select id="draftHistorySelect" class="clean-select" title="切换本地自动保存的练习草稿"></select>
+        <button type="button" class="btn sm ghost" id="btnNewDraft">+ 新建篇目</button>
+        <button type="button" class="btn sm ghost danger-text" id="btnDeleteDraft" title="删除当前草稿">删除</button>
+      </div>
+
+      <div class="subbar-right hidden" id="ieltsCorpusSubbarRight">
+        <span class="corpus-progress-summary" id="corpusProgressSummary">已掌握 0 / 24</span>
+        <button type="button" class="btn sm outline" id="btnQuizTodoCorpus" title="从「待造句」里随机抽一个考自己">🎲 抽待造句</button>
+        <button type="button" class="btn sm ghost" id="btnQuizMasteredCorpus" title="从「能造句」里随机抽查，看看隔段时间还会不会">🔄 抽查已会防忘</button>
+        <button type="button" class="btn sm teal" id="btnOpenAddCorpusModal">+ 手动加语块</button>
+      </div>
+
+      <div class="subbar-right hidden" id="ieltsErrLogSubbarRight">
+        <button type="button" class="btn sm teal" id="btnCopyTodayErrLog" title="把今天所有的纠错块一次性复制，直接发给 Claude / Gemini 打卡复盘">📋 一键复制今日全部</button>
+        <button type="button" class="btn sm outline" id="btnCopyFilteredErrLog">📋 复制当前列表全部</button>
+        <button type="button" class="btn sm ghost" id="btnToggleManualErrForm">+ 手动记一条</button>
+      </div>
+    </section>
+
+    <div class="split-studio" id="ieltsWritingStudio">
+
+      <!-- 左侧：带动态冰霜结晶流光与四角冰花枝蔓的输入打字台 -->
+      <section class="pane pane-left">
+
+        <!-- 1. 题目与附件区（带冰霜结晶外壳） -->
+        <div class="card-block prompt-block frost-shell">
+          <!-- 边角分形冰霜花纹装饰 -->
+          <svg class="frost-corner fc-tl" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+            <path d="M2 30 V8 Q2 2 8 2 H32 M2 16 L11 7 M16 2 L7 11 M8 8 L19 19 M14 14 L14 8 M14 14 L8 14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+            <circle cx="21" cy="21" r="1.3" fill="currentColor" />
+          </svg>
+          <svg class="frost-corner fc-tr" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+            <path d="M42 30 V8 Q42 2 36 2 H12 M42 16 L33 7 M28 2 L37 11 M36 8 L25 19" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+
+          <div class="block-head">
+            <div class="block-title-row">
+              <span class="eyebrow-tag" id="promptEyebrow">TASK 2 ESSAY PROMPT</span>
+              <span class="muted-hint" id="promptSubHint">粘贴真题题目；还没思路可直接点右侧「审题与思路启发」</span>
+            </div>
+            <div class="speaking-part-seg hidden" id="speakingPartSeg">
+              <button type="button" class="sp-part-btn active" data-sp="Part 1">Part 1 问答</button>
+              <button type="button" class="sp-part-btn" data-sp="Part 2">Part 2 故事卡</button>
+              <button type="button" class="sp-part-btn" data-sp="Part 3">Part 3 深度讨论</button>
+            </div>
+          </div>
+
+          <div class="frost-input-frame">
+            <textarea
+              id="questionInput"
+              class="prompt-textarea frost-reactive-input"
+              rows="3"
+              placeholder="在这里粘贴雅思题目（例如：Some people think that governments should spend money on railways rather than roads. To what extent do you agree or disagree?）..."
+            ></textarea>
+          </div>
+
+          <!-- Task 1 专属图表上传 / 粘贴区 -->
+          <div class="t1-image-zone hidden" id="t1ImageZone">
+            <input type="file" id="t1FileInput" accept="image/*" style="display:none" />
+            <div class="dropzone-empty" id="t1DropEmpty">
+              <div class="drop-icon">📈</div>
+              <div class="drop-text">
+                <strong>Task 1 图表图片区</strong>：点击选择图片、拖拽进来，或在页面直接按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴截图
+                <div class="drop-sub">支持折线图 / 柱状图 / 饼图 / 表格 / 流程图 / 地图（Gemini API 直连可自动看图核对数据与总述段）</div>
+              </div>
+              <button type="button" class="btn sm outline" id="btnPickT1Image">上传图表</button>
+            </div>
+
+            <div class="dropzone-preview hidden" id="t1PreviewWrap">
+              <img id="t1PreviewImg" src="" alt="Task 1 图表预览" title="点击放大查看原图" />
+              <div class="preview-meta">
+                <div class="preview-status">✅ 已挂载题目图表</div>
+                <div class="preview-hint">AI 审题启发与考官精修时将结合该图表分析</div>
+                <div class="preview-btns">
+                  <button type="button" class="btn xs outline" id="btnZoomT1Img">🔍 放大看图</button>
+                  <button type="button" class="btn xs ghost danger-text" id="btnRemoveT1Img">✕ 移除图片</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Task 1 专属：审题前「我标的点」核对框 -->
+          <div class="t1-mypoints-box hidden" id="t1MyPointsBox">
+            <label class="field-label" for="t1MyPointsInput">📍 我标的点（动笔前先在纸上标好起点/拐点/终点/交叉，写在这里再点右侧「审题与思路启发」核对）</label>
+            <div class="frost-input-frame">
+              <textarea
+                id="t1MyPointsInput"
+                class="prompt-textarea frost-reactive-input"
+                rows="2"
+                placeholder="例如：UK 全程最高 around 11 降到 nearly 9；Sweden 1977 峰值 just over 10 后急跌；Portugal 1 升到 5；1980s Italy 超越 Sweden..."
+              ></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 沉浸护眼打字区（主霜冻流光焦点外壳） -->
+        <div class="card-block editor-block frost-shell frost-hero-shell">
+          <svg class="frost-corner fc-tl" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+            <path d="M2 34 V8 Q2 2 8 2 H34 M2 18 L12 8 M18 2 L8 12 M7 7 L22 22 M15 15 L15 7 M15 15 L7 15" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+            <circle cx="25" cy="25" r="1.5" fill="currentColor" />
+          </svg>
+          <svg class="frost-corner fc-tr" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+            <path d="M42 34 V8 Q42 2 36 2 H10 M42 18 L32 8 M26 2 L36 12 M37 7 L22 22 M29 15 L29 7 M29 15 L37 15" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+            <circle cx="19" cy="25" r="1.5" fill="currentColor" />
+          </svg>
+          <svg class="frost-corner fc-bl" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+            <path d="M2 12 V36 Q2 42 8 42 H32 M7 37 L19 25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+          <svg class="frost-corner fc-br" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+            <path d="M42 12 V36 Q42 42 36 42 H12 M37 37 L25 25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+
+          <div class="editor-toolbar">
+            <div class="word-stat-group">
+              <div class="word-ring-wrap">
+                <svg class="word-ring-svg" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle class="ring-bg" cx="12" cy="12" r="9.5" />
+                  <circle class="ring-fg" id="wordRingCircle" cx="12" cy="12" r="9.5" stroke-dasharray="59.69" stroke-dashoffset="59.69" />
+                </svg>
+                <span class="word-pill" id="wordCountPill">0 / 250 词</span>
+              </div>
+              <span class="para-stat" id="paraCountText">0 段落</span>
+              <span class="autosave-hint" id="autosaveStatus">已自动保存</span>
+            </div>
+
+            <div class="timer-group">
+              <button type="button" class="btn xs ghost" id="btnInsertSkeleton" title="在空白处插入清晰的段落结构提示">+ 段落骨架</button>
+              <div class="gentle-timer">
+                <span class="timer-display" id="timerDisplay">00:00</span>
+                <button type="button" class="btn xs ghost" id="btnTimerToggle">▶ 计时</button>
+                <button type="button" class="btn xs ghost" id="btnTimerReset" title="归零">↺</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="frost-input-frame">
+            <textarea
+              id="draftEditor"
+              class="draft-textarea frost-reactive-input"
+              placeholder="在这里静心敲下你的正文或口语草稿（聚焦打字时四周冰霜会随之呼吸折射）...&#10;&#10;• 还没观点 / 不确定怎么分段？先点右侧「💡 审题与思路启发」获取论点脚手架&#10;• 写到一半某个词卡住了？直接用下方「🆘 写中卡壳急救」&#10;• 写完后点右侧「🎯 考官四维精修」查看保原意升级对比"
+            ></textarea>
+          </div>
+
+          <!-- 3. 底部内嵌：写中卡壳急救条（同样配备清透微霜呼吸边框） -->
+          <div class="stuck-helper-box frost-mini-bar">
+            <div class="stuck-bar-row">
+              <span class="stuck-badge">🆘 写中卡壳急救</span>
+              <input
+                type="text"
+                id="stuckInput"
+                class="stuck-input frost-reactive-input"
+                placeholder="输入你想表达的中文意思、半截英文，或问某个搭配（如：政府资金应该优先投给基础设施）..."
+              />
+              <button type="button" class="btn sm teal" id="btnAskStuck">⚡ 给地道表达</button>
+            </div>
+            <div class="stuck-results hidden" id="stuckResultsBox"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右侧：双阶段 AI 指导面板 -->
+      <section class="pane pane-right">
+        <div class="coach-action-header">
+          <div class="stage-btns">
+            <button type="button" class="stage-cta idea-cta" id="btnRunIdeas">
+              <span class="cta-step">STEP 01 · 写前破题 / 缺观点</span>
+              <span class="cta-main">💡 审题与思路启发</span>
+            </button>
+            <button type="button" class="stage-cta review-cta" id="btnRunReview">
+              <span class="cta-step">STEP 02 · 打完字复盘</span>
+              <span class="cta-main">🎯 考官四维精修 &amp; 升级</span>
+            </button>
+          </div>
+
+          <div class="coach-view-tabs">
+            <button type="button" class="cv-tab active" data-rview="ideas" id="tabBtnIdeas">💡 思路与提纲脚手架</button>
+            <button type="button" class="cv-tab" data-rview="review" id="tabBtnReview">🎯 考官评分与逐句精修</button>
+            <button type="button" class="btn xs ghost" id="btnLoadDemoIelts" title="无需联网，一键预览完整批改与启发效果">👀 预览示例</button>
+          </div>
+        </div>
+
+        <div class="ai-loading hidden" id="ieltsLoadingBox">
+          <div class="google-dots-loader" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <div class="loading-title" id="ieltsLoadingText">正在请求 AI 深度推演...</div>
+          <div class="loading-sub">如遇网络波动，可随时切换右上角「免 Key 半自动模式」</div>
+        </div>
+
+        <div class="coach-panel active" id="panelIdeas">
+          <div class="empty-state" id="ideasEmptyState">
+            <div class="empty-emblem">🧭</div>
+            <h3>还没思路，或者不确定怎么分段？</h3>
+            <p>在左侧贴好题目（Task 1 可直接粘贴图表截图），点击上方 <strong>「💡 审题与思路启发」</strong>：</p>
+            <ul class="empty-checklist">
+              <li><strong>Task 2 大作文</strong>：精准识别题型防跑题 + 提供正反 2~3 个接地气分论点（观点 → 因果展开 → 具体例子）+ 话题高分词伙</li>
+              <li><strong>Task 1 图表题</strong>：给出准确时态、Overview 必写的 2 个宏观总特征、正文分组对比方案（告别流水账）</li>
+              <li><strong>Speaking 口语</strong>：提供自然不背书的个人答题切入点 + 地道口语连接词与短语</li>
+            </ul>
+          </div>
+          <div class="rendered-content hidden" id="ideasResultContainer"></div>
+        </div>
+
+        <div class="coach-panel" id="panelReview">
+          <div class="empty-state" id="reviewEmptyState">
+            <div class="empty-emblem">✒️</div>
+            <h3>打完草稿后，获取考官级精细复盘</h3>
+            <p>左侧写完正文（哪怕先写一两段也可以测），点击上方 <strong>「🎯 考官四维精修 &amp; 升级」</strong>：</p>
+            <ul class="empty-checklist">
+              <li><strong>四维分项诊断</strong>：严格对照 TR / CC / LR / GRA 指出扣分痛点与提 0.5 分的具体抓手</li>
+              <li><strong>保原意实用升级</strong>：逐句对比「你的原句 vs 升级句」，保留你自己的逻辑骨架，绝不强塞浮夸难背大词</li>
+              <li><strong>词伙一键入库</strong>：自动提炼本篇最值得背的 5~8 个地道搭配，一键收进顶部「沉淀自测库」</li>
+            </ul>
+          </div>
+          <div class="rendered-content hidden" id="reviewResultContainer"></div>
+        </div>
+      </section>
+
+    </div>
+
+    <!-- ================= 雅思精修工坊子模块：个人语块库 & 造句判分练兵场 ================= -->
+    <div class="corpus-studio hidden" id="ieltsCorpusStudio">
+
+      <!-- 左侧：按书面/口语重分类的语块清单 + 遮罩回想自测 -->
+      <section class="pane corpus-pane-left">
+        <div class="card-block corpus-list-card">
+          <div class="corpus-list-header">
+            <div>
+              <span class="eyebrow-tag">PERSONAL CORPUS · REGISTER CLASSIFIED</span>
+              <h3 class="corpus-pane-title">个人语料语块清单</h3>
+            </div>
+            <span class="muted-hint">有新语料截图直接发给 AI 即可增量更新，本地造句记录自动保留</span>
+          </div>
+
+          <!-- 1. 书面 vs 口语 分类筛选 -->
+          <div class="corpus-filter-group">
+            <div class="filter-pills" id="corpusRegisterTabs">
+              <button type="button" class="f-pill active" data-creg="all">全部语块</button>
+              <button type="button" class="f-pill" data-creg="writing">✒️ 写作（含口语也能用）</button>
+              <button type="button" class="f-pill" data-creg="both">🔁 双栖（口语也能用）</button>
+              <button type="button" class="f-pill" data-creg="speaking">🗣️ 纯口语化</button>
+            </div>
+
+            <div class="corpus-subfilter-row">
+              <div class="filter-pills" id="corpusStatusTabs">
+                <button type="button" class="f-pill active" data-cst="all">全部</button>
+                <button type="button" class="f-pill" data-cst="todo">⏳ 待造句</button>
+                <button type="button" class="f-pill" data-cst="mastered">✅ 能造句</button>
+              </div>
+
+              <div class="corpus-recall-tools">
+                <button type="button" class="btn xs outline mask-btn" id="btnCorpusMaskTerm" title="遮住英文语块，只看中文释义默想英文表达">🙈 遮住英文默想</button>
+                <input type="text" id="corpusSearchInput" class="clean-input xs-search-input" placeholder="搜语块 / 释义 / 出处..." />
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. 语块滚动列表 -->
+          <div class="corpus-items-list" id="corpusItemsList" role="listbox" aria-label="语块列表"></div>
+        </div>
+      </section>
+
+      <!-- 右侧：盲造句练习 + 话题思路提醒 + AI 判分台（冰霜流光外壳） -->
+      <section class="pane corpus-pane-right">
+        <div class="card-block corpus-drill-card frost-shell frost-hero-shell">
+          <svg class="frost-corner fc-tl" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+            <path d="M2 34 V8 Q2 2 8 2 H34 M2 18 L12 8 M18 2 L8 12 M7 7 L22 22 M15 15 L15 7 M15 15 L7 15" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+            <circle cx="25" cy="25" r="1.5" fill="currentColor" />
+          </svg>
+          <svg class="frost-corner fc-tr" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+            <path d="M42 34 V8 Q42 2 36 2 H10 M42 18 L32 8 M26 2 L36 12 M37 7 L22 22 M29 15 L29 7 M29 15 L37 15" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+            <circle cx="19" cy="25" r="1.5" fill="currentColor" />
+          </svg>
+
+          <!-- 当前选中语块信息头 -->
+          <div class="corpus-focus-head" id="corpusFocusHead">
+            <div class="mobile-only-back-row">
+              <button type="button" class="btn xs ghost" id="btnMobileBackToCorpusList">⬆ 返回上方语块清单</button>
+            </div>
+            <div class="corpus-focus-toprow">
+              <div class="corpus-badges-wrap" id="corpusFocusBadges"></div>
+              <div class="corpus-status-actions">
+                <button type="button" class="status-switch-btn" id="btnToggleCorpusStatus" title="能不看提示造出正确句子，即可切换为「能造句」">⏳ 待造句</button>
+                <button type="button" class="btn xs ghost danger-text hidden" id="btnDeleteCustomCorpus" title="删除手动添加的语块">删除</button>
+              </div>
+            </div>
+
+            <h2 class="corpus-focus-term" id="corpusFocusTerm">请选择左侧语块</h2>
+            <p class="corpus-focus-zh" id="corpusFocusZh"></p>
+
+            <!-- 默认折叠原库例句，确保真正盲造自测 -->
+            <div class="corpus-example-peek">
+              <button type="button" class="btn xs ghost" id="btnPeekCorpusExample">👁️ 偷看原库例句</button>
+              <span class="corpus-example-text hidden" id="corpusFocusExample"></span>
+            </div>
+          </div>
+
+          <!-- 没造句思路？写作/口语话题提醒区 -->
+          <div class="corpus-hints-box">
+            <div class="corpus-hints-bar">
+              <button type="button" class="btn sm outline" id="btnToggleCorpusHints">💡 没造句思路？给我写作/口语话题提醒</button>
+              <button type="button" class="btn xs ghost" id="btnAiMoreCorpusHints" title="让 AI 结合雅思高频话题再出 3 个不给英文答案的中文造句情境">✨ 让 AI 换几个新话题</button>
+            </div>
+            <div class="corpus-hints-list hidden" id="corpusHintsList"></div>
+          </div>
+
+          <!-- 造句输入区 -->
+          <div class="corpus-compose-section">
+            <div class="compose-label-row">
+              <label class="field-label" for="corpusSentenceInput">✍️ 我的盲造句练习（不看原例句，亲手造一句交给 AI 判分）</label>
+              <span class="muted-hint">主句只改错不润色 · 如有同水平更地道说法将在旁注单独提示</span>
+            </div>
+            <div class="frost-input-frame">
+              <textarea
+                id="corpusSentenceInput"
+                class="draft-textarea corpus-sentence-textarea frost-reactive-input"
+                rows="3"
+                placeholder="在这里写下你用该语块造的英文句子（写 1 句或回车换行一次写多句都可以，支持 Ctrl + Enter 提交判分）..."
+              ></textarea>
+            </div>
+
+            <div class="corpus-action-bar">
+              <button type="button" class="btn teal" id="btnGradeCorpusSentence">🎯 提交造句判分</button>
+              <button type="button" class="btn sm outline" id="btnNextTodoCorpus">⏭️ 下一个待造句</button>
+            </div>
+          </div>
+
+          <!-- AI 判分加载态 -->
+          <div class="ai-loading hidden" id="corpusLoadingBox">
+            <div class="google-dots-loader" aria-hidden="true">
+              <span></span><span></span><span></span><span></span>
+            </div>
+            <div class="loading-title" id="corpusLoadingText">正在核查语块用法与语法...</div>
+          </div>
+
+          <!-- AI 判分结果反馈区 -->
+          <div class="corpus-grade-result hidden" id="corpusGradeResult"></div>
+
+          <!-- 历史造句记录（默认折叠或在下方展示，防盲测泄题可一键展开） -->
+          <div class="corpus-history-wrap" id="corpusHistoryWrap">
+            <button type="button" class="corpus-history-toggle" id="btnToggleCorpusHistory">
+              <span id="corpusHistoryTitle">📜 我之前造过的句子 (0)</span>
+              <span id="corpusHistoryChevron">展开 ▾</span>
+            </button>
+            <div class="corpus-history-list hidden" id="corpusHistoryList"></div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+
+    <!-- ================= 雅思精修工坊子模块：纠错复盘本（按日期 + 语块/知识点整块一键复制） ================= -->
+    <div class="errlog-studio hidden" id="ieltsErrLogStudio">
+      <div class="card-block errlog-main-card">
+        <div class="errlog-top-bar">
+          <div>
+            <span class="eyebrow-tag">DATED ERROR &amp; CHUNK LOG · READY TO PASTE</span>
+            <h3 class="corpus-pane-title">按日纠错与复盘清单</h3>
+            <p class="muted-hint" style="margin-top:3px;">造句判分与作文/口语批改中的错句会自动按「日期 + 语块/错因知识点」归档到这里；每一块都是独立完整的文本，点一下就能复制去 Gemini 或 Claude 打卡复盘。</p>
+          </div>
+
+          <div class="errlog-filters-row">
+            <select id="errLogDateSelect" class="clean-select" title="按练习日期筛选"></select>
+            <div class="filter-pills" id="errLogKindTabs">
+              <button type="button" class="f-pill active" data-ekind="all">全部记录</button>
+              <button type="button" class="f-pill" data-ekind="corpus">🧩 语块造句纠错</button>
+              <button type="button" class="f-pill" data-ekind="writing">✒️ 作文 &amp; 口语错因</button>
+            </div>
+            <input type="text" id="errLogSearchInput" class="clean-input xs-search-input" placeholder="搜语块 / 错因 / 日期..." />
+          </div>
+        </div>
+
+        <!-- 轻量手动补充表单（默认折叠） -->
+        <div class="errlog-manual-form hidden" id="manualErrFormBox">
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="manualErrTopic">知识点或语块名称 *</label>
+              <input type="text" id="manualErrTopic" class="clean-input full-w" placeholder="例如：peak at + 数字 或 W7 the UK 漏定冠词" />
+            </div>
+            <div style="display:grid; grid-template-columns: 140px 1fr; gap:8px;">
+              <div>
+                <label class="field-label" for="manualErrDate">日期</label>
+                <input type="text" id="manualErrDate" class="clean-input full-w" placeholder="YYYY-MM-DD" />
+              </div>
+              <div>
+                <label class="field-label" for="manualErrContext">出处 / 题号（可选）</label>
+                <input type="text" id="manualErrContext" class="clean-input full-w" placeholder="例如：剑16 T2 / 口语练习" />
+              </div>
+            </div>
+          </div>
+          <div class="form-grid-2" style="margin-top:8px;">
+            <div>
+              <label class="field-label" for="manualErrOrig">我的原句 / 错法 *</label>
+              <input type="text" id="manualErrOrig" class="clean-input full-w" placeholder="写错的原句或片段" />
+            </div>
+            <div>
+              <label class="field-label" for="manualErrCorr">改正后写法</label>
+              <input type="text" id="manualErrCorr" class="clean-input full-w" placeholder="正确的写法" />
+            </div>
+          </div>
+          <div style="display:flex; align-items:flex-end; gap:10px; margin-top:8px;">
+            <div style="flex:1;">
+              <label class="field-label" for="manualErrReason">错因说明 / 同级地道备注</label>
+              <input type="text" id="manualErrReason" class="clean-input full-w" placeholder="一句话记清楚为什么错" />
+            </div>
+            <button type="button" class="btn sm ghost" id="btnCancelManualErr">收起</button>
+            <button type="button" class="btn sm teal" id="btnSaveManualErr">保存这一条</button>
+          </div>
+        </div>
+
+        <!-- 纠错卡片列表 -->
+        <div class="errlog-cards-list" id="errLogCardsList"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- =========================================================================
+       MODE 2: 🗂️ 沉淀自测库
+       ========================================================================= -->
+  <main class="workspace-view" id="view-vault">
+    <div class="vault-container">
+
+      <div class="collapsible-export-bar" id="exportCollapsible">
+        <button type="button" class="export-toggle-head" id="btnToggleExportBar">
+          <div class="export-head-left">
+            <span class="eyebrow-tag">ARCHIVE &amp; SYNC</span>
+            <strong>📤 导出与备份工具箱（Anki 闪卡 / Markdown 笔记 / 本地 JSON 备份）</strong>
+          </div>
+          <span class="chevron-text" id="exportChevron">展开工具栏 ▾</span>
+        </button>
+
+        <div class="export-drawer-body hidden" id="exportDrawerBody">
+          <div class="export-grid-3">
+            <div class="export-card">
+              <div class="exp-title">📱 导出到 Anki 记忆卡</div>
+              <p class="exp-desc">输出标准制表符分隔 <code>.tsv</code>（兼容 Anki 手机/桌面直接导入，含正反面、例句、法语副项与你的造句）。</p>
+              <div class="exp-btns">
+                <button type="button" class="btn sm teal" id="btnExportAnkiAll">导出全部卡片 (.tsv)</button>
+                <button type="button" class="btn sm outline" id="btnExportAnkiFiltered">仅导出当前筛选 (.csv)</button>
+              </div>
+            </div>
+
+            <div class="export-card">
+              <div class="exp-title">📓 导出 Markdown 复习笔记</div>
+              <p class="exp-desc">按「雅思写作词伙 / 口语地道表达 / BMET 工程术语」自动分章节排版，方便粘贴进 Obsidian 或 Notion。</p>
+              <div class="exp-btns">
+                <button type="button" class="btn sm outline" id="btnExportMarkdown">下载 Markdown (.md)</button>
+              </div>
+            </div>
+
+            <div class="export-card">
+              <div class="exp-title">💾 全站数据备份与恢复</div>
+              <p class="exp-desc">所有草稿、批改记录、BMET 历史与卡片均保存在本地浏览器，定期导出 JSON 换电脑也不丢。</p>
+              <div class="exp-btns">
+                <button type="button" class="btn sm outline" id="btnBackupJson">导出全量备份 (.json)</button>
+                <button type="button" class="btn sm ghost" id="btnRestoreJson">从备份恢复...</button>
+                <input type="file" id="restoreFileInput" accept=".json,application/json" style="display:none" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <section class="vault-main-section">
+        <div class="vault-header-row">
+          <div>
+            <span class="ribbon-kicker">ACTIVE RECALL · MEMORY VAULT</span>
+            <h1 class="section-h1">高频自测与 <span class="serif-em">造句巩固库</span></h1>
+            <p class="section-sub">点击模糊遮挡处可临时偷看；只有亲手造出句子，碎片词伙才会长成长期记忆。</p>
+          </div>
+          <div class="vault-top-btns">
+            <button type="button" class="btn sm teal" id="btnOpenNewCardModal">+ 手动新建卡片</button>
+          </div>
+        </div>
+
+        <div class="vault-control-strip">
+          <div class="filter-pills" id="vaultSourceTabs">
+            <button type="button" class="f-pill active" data-vsrc="all">全部来源</button>
+            <button type="button" class="f-pill" data-vsrc="ielts-writing">✍️ 写作词伙</button>
+            <button type="button" class="f-pill" data-vsrc="ielts-speaking">🗣️ 口语表达</button>
+            <button type="button" class="f-pill" data-vsrc="bmet">🔬 BMET 专业库</button>
+          </div>
+
+          <div class="filter-pills" id="vaultStatusTabs">
+            <button type="button" class="f-pill active" data-vst="all">全部状态</button>
+            <button type="button" class="f-pill" data-vst="starred">⭐ 星标必背</button>
+            <button type="button" class="f-pill" data-vst="todo">✏️ 待造句巩固</button>
+            <button type="button" class="f-pill" data-vst="mastered">✅ 已造句掌握</button>
+          </div>
+
+          <div class="mask-controls">
+            <button type="button" class="btn sm outline mask-btn" id="btnMaskTerm">🙈 遮住英文回想</button>
+            <button type="button" class="btn sm outline mask-btn" id="btnMaskMeaning">🙈 遮住释义自测</button>
+            <button type="button" class="btn sm ghost" id="btnShuffleVault" title="打乱顺序抽查">🎲 洗牌</button>
+            <input type="text" id="vaultSearchInput" class="clean-input sm-input" placeholder="搜索词汇/释义/造句..." />
+          </div>
+        </div>
+
+        <div class="vault-cards-grid" id="vaultCardsGrid"></div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- =========================================================================
+       MODE 3: 🔬 BCIT BMET 专业工程库
+       ========================================================================= -->
+  <main class="workspace-view" id="view-bmet">
+    <div class="bmet-container">
+
+      <div class="bmet-hero-bar">
+        <div>
+          <span class="eyebrow-tag cobalt-tag">BCIT BURNABY · 5063DIPMA (136.5 CREDITS) · ASD-STE100</span>
+          <h1 class="section-h1">BCIT 生医工程专业词库与 <span class="serif-em">技术写作工坊</span></h1>
+          <p class="section-sub">完整对齐 BCIT 入学数理化先修及 Level 1–4 核心课程群（电路、解剖词根、临床设备安规、医学影像与 COMM 1178 工单规范）。</p>
+        </div>
+
+        <div class="bmet-submode-seg">
+          <button type="button" class="bmet-sub-btn active" data-bsub="lexicon">📖 课程术语 &amp; 词根精析</button>
+          <button type="button" class="bmet-sub-btn" data-bsub="comm">🔧 COMM 1178 实验报告 / 维修工单润色</button>
+        </div>
+      </div>
+
+      <!-- 子模式 A：BCIT 五阶段课程术语与医学词根精析 -->
+      <div class="bmet-subview active" id="bmetSubLexicon">
+        <div class="bmet-split">
+          <aside class="bmet-left">
+            <div class="card-block frost-shell">
+              <svg class="frost-corner fc-tl" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+                <path d="M2 30 V8 Q2 2 8 2 H32 M8 8 L19 19" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+              </svg>
+              <svg class="frost-corner fc-tr" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+                <path d="M42 30 V8 Q42 2 36 2 H12 M36 8 L25 19" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+              </svg>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <label class="field-label" for="bmetDisciplineSelect" style="margin:0;">BCIT 课程阶段模块</label>
+                <button type="button" class="btn xs ghost" id="btnLoadDemoBmet">👀 预览 CMRR 示例</button>
+              </div>
+
+              <select id="bmetDisciplineSelect" class="clean-select full-w" style="margin-bottom:6px;"></select>
+              <div class="muted-hint" id="bmetStageDesc" style="margin-bottom:12px;"></div>
+
+              <label class="field-label" for="bmetQueryInput">输入专业缩写、解剖医学词或教材原句</label>
+              <div class="frost-input-frame">
+                <textarea
+                  id="bmetQueryInput"
+                  class="prompt-textarea frost-reactive-input"
+                  rows="3"
+                  placeholder="例如：CMRR、Bradycardia、Thevenin's Theorem、IEC 60601 Type CF leakage..."
+                ></textarea>
+              </div>
+
+              <button type="button" class="btn cobalt full-w" id="btnRunBmet" style="margin-top:10px;">
+                🔬 生成 STE100 原理 + 词根/临床解析
+              </button>
+
+              <div class="quick-try-row" id="bmetDynamicChips"></div>
+            </div>
+
+            <div class="card-block bmet-history-block">
+              <div class="block-title-row" style="margin-bottom:8px;">
+                <span class="eyebrow-tag cobalt-tag">RECENT LOOKUPS</span>
+                <span class="muted-hint" id="bmetHistoryCount">0 条历史</span>
+              </div>
+              <div class="bmet-history-list" id="bmetHistoryList"></div>
+            </div>
+          </aside>
+
+          <section class="bmet-right">
+            <div class="ai-loading hidden" id="bmetLoadingBox">
+              <div class="google-dots-loader" aria-hidden="true">
+                <span></span><span></span><span></span><span></span>
+              </div>
+              <div class="loading-title">正在按 BCIT 课程大纲与 ASD-STE100 规范解析...</div>
+            </div>
+
+            <div class="empty-state" id="bmetEmptyState">
+              <div class="empty-emblem">🫀</div>
+              <h3>从入学数理化桥接到 Level 4 临床实习全程陪跑</h3>
+              <p>选择左侧任一 BCIT 课程模块并输入术语（或直接点破冰词芯片），这里将分块呈现：</p>
+              <ul class="empty-checklist">
+                <li><strong>主视觉块（高优）</strong>：英文全称 + 中文标准译名 + <strong>🧩 词根词缀/缩写记忆锚点</strong> + <strong>ASD-STE100 极简原理</strong> + 公式/安规限值 + <strong>BCIT 实验台测量与医院排障场景</strong></li>
+                <li><strong>次级副块（低干扰）</strong>：<strong>法语（FR）标准专业术语对照</strong>（适配加拿大双语器械铭牌与法语积累）</li>
+              </ul>
+            </div>
+
+            <div class="rendered-content hidden" id="bmetResultContainer"></div>
+          </section>
+        </div>
+      </div>
+
+      <!-- 子模式 B：COMM 1178 / 2278 实验报告 & 医院维修工单润色 -->
+      <div class="bmet-subview" id="bmetSubComm">
+        <div class="bmet-split">
+          <aside class="bmet-left">
+            <div class="card-block frost-shell">
+              <svg class="frost-corner fc-tl" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+                <path d="M2 30 V8 Q2 2 8 2 H32 M8 8 L19 19" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+              </svg>
+              <svg class="frost-corner fc-tr" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+                <path d="M42 30 V8 Q42 2 36 2 H12 M36 8 L25 19" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+              </svg>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <label class="field-label" for="commDocTypeSelect" style="margin:0;">工程技术文档类型</label>
+                <button type="button" class="btn xs ghost" id="btnLoadDemoComm">👀 预览工单示例</button>
+              </div>
+
+              <select id="commDocTypeSelect" class="clean-select full-w" style="margin-bottom:12px;">
+                <option value="🛠️ Hospital Service Work Order (医院临床工程维修工单)">🛠️ Hospital Service Work Order（医院维修排障工单）</option>
+                <option value="📝 BCIT Lab Report Section (实验报告 Objective/Procedure/Discussion)">📝 BCIT Lab Report（实验报告步骤与分析段落）</option>
+                <option value="📧 Engineering Technical Memo (工程技术备忘录/报修沟通邮件)">📧 Engineering Technical Memo（技术备忘录/沟通邮件）</option>
+              </select>
+
+              <label class="field-label" for="commRawInput">粘贴你的口语化草稿或中英混合排障记录</label>
+              <div class="frost-input-frame">
+                <textarea
+                  id="commRawInput"
+                  class="prompt-textarea frost-reactive-input"
+                  rows="7"
+                  placeholder="随手写下你做的步骤（哪怕中英混写也可以），例如：&#10;ICU 护士说监护仪 ECG 有很大 60Hz 杂波，我测了主电缆发现第3脚屏蔽线松了，换了根新线，用模拟器测波形正常，过了 CSA 漏电流安规测试，还给科室。"
+                ></textarea>
+              </div>
+
+              <button type="button" class="btn cobalt full-w" id="btnRunComm" style="margin-top:10px;">
+                🔧 按 ASD-STE100 与加拿大医院规范改写
+              </button>
+            </div>
+          </aside>
+
+          <section class="bmet-right">
+            <div class="ai-loading hidden" id="commLoadingBox">
+              <div class="google-dots-loader" aria-hidden="true">
+                <span></span><span></span><span></span><span></span>
+              </div>
+              <div class="loading-title">正在转换为标准工程技术英语 (ASD-STE100)...</div>
+            </div>
+
+            <div class="empty-state" id="commEmptyState">
+              <div class="empty-emblem">🔧</div>
+              <h3>专为 BCIT COMM 1178/2278 与 BMET 4420 医院实习准备</h3>
+              <p>加拿大医院临床工程部要求工单（Work Order）与实验报告简短、客观、零歧义：</p>
+              <ul class="empty-checklist">
+                <li>自动把口语叙事整合成标准四段闭环：<strong>Reported Issue → Fault Isolated → Corrective Action → CSA/IEC Safety Verification</strong></li>
+                <li>标出精准工程动词替换（如用 <code>inspect / isolate / calibrate / return to clinical service</code> 替代口水词）</li>
+                <li>提炼出的高频工单表达同样可以一键收进顶部的「沉淀自测库」</li>
+              </ul>
+            </div>
+
+            <div class="rendered-content hidden" id="commResultContainer"></div>
+          </section>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- =========================================================================
+       MODAL 0: 🌦️ 无遮挡右上悬浮式窗景盒（点任意节日/天气，全屏效果立即肉眼可见！）
+       ========================================================================= -->
+  <div class="modal-backdrop clear-popover-backdrop hidden" id="weatherModal">
+    <div class="modal-box weather-popover-box">
+      <div class="modal-head">
+        <div>
+          <h3>🌦️ 时令窗景、冰霜触感与节日舞台</h3>
+          <div class="muted-hint">点选下方任意按钮，顶栏挂饰与背景天空会立即实时切换</div>
+        </div>
+        <button type="button" class="icon-close" data-close-modal="weatherModal">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- 1. 同步城市选择 -->
+        <div class="form-row">
+          <label class="field-label">📍 当前窗景同步城市（随时一键切换）</label>
+          <div class="city-preset-row">
+            <button type="button" class="btn sm outline city-preset-btn" data-city-preset="surrey">🏡 Surrey, BC</button>
+            <button type="button" class="btn sm outline city-preset-btn" data-city-preset="burnaby">🎓 Burnaby · BCIT</button>
+            <button type="button" class="btn sm outline city-preset-btn" data-city-preset="geo">🧭 浏览器定位</button>
+          </div>
+          <div class="custom-city-search" style="margin-top:8px;">
+            <input type="text" id="customCityInput" class="clean-input" style="flex:1;" placeholder="或输入任意英文/拼音城市名搜索（如 Vancouver, Richmond）..." />
+            <button type="button" class="btn sm ghost" id="btnSearchCity">切换城市</button>
+          </div>
+          <div class="muted-hint" id="weatherSyncStatus" style="margin-top:5px;"></div>
+        </div>
+
+        <!-- 2. 输入框冰霜结晶动感开关 -->
+        <div class="form-row" style="margin-top:14px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+            <div>
+              <label class="field-label" style="margin:0;">🧊 输入框边缘冰霜折射与打字震霜动感</label>
+              <div class="muted-hint">输入框四周浮现流光冰晶花纹，打字时轻颤散落细微冰屑</div>
+            </div>
+            <button type="button" class="scene-pill active" id="btnToggleFrost">🧊 霜冻开启中</button>
+          </div>
+        </div>
+
+        <!-- 3. 窗景氛围选择 -->
+        <div class="form-row" style="margin-top:14px;">
+          <label class="field-label">🪟 窗外天气氛围</label>
+          <div class="scene-grid" id="sceneSelectorGrid">
+            <button type="button" class="scene-pill" data-scene="auto">🔄 跟随真实天气</button>
+            <button type="button" class="scene-pill" data-scene="rain">🌧️ 雨滴与窗雾氤氲</button>
+            <button type="button" class="scene-pill" data-scene="snow-gentle">❄️ 静谧微雪</button>
+            <button type="button" class="scene-pill" data-scene="snow-cozy">🌨️ 冬夜漫雪</button>
+            <button type="button" class="scene-pill" data-scene="sunny">☀️ 晴昼暖阳微尘</button>
+            <button type="button" class="scene-pill" data-scene="starry">🌙 晴夜呼吸星芒</button>
+            <button type="button" class="scene-pill" data-scene="off">◌ 纯净关闭</button>
+          </div>
+        </div>
+
+        <!-- 4. 节日专属舞台（全屏明显差异化效果） -->
+        <div class="form-row" style="margin-top:14px; margin-bottom:2px;">
+          <label class="field-label">🎄 日历节日主题舞台（现已做成完全不同的顶栏装饰 + 天空特效）</label>
+          <div class="scene-grid" id="holidaySelectorGrid">
+            <button type="button" class="scene-pill" data-hol="auto">📅 按日历自动</button>
+            <button type="button" class="scene-pill" data-hol="xmas">🎄 圣诞垂弧彩灯 + 驯鹿金尘</button>
+            <button type="button" class="scene-pill" data-hol="newyear">🎆 跨年持续高空柳叶烟花</button>
+            <button type="button" class="scene-pill" data-hol="cny">🏮 春节摇曳流苏红宫灯 + 孔明灯</button>
+            <button type="button" class="scene-pill" data-hol="none">✨ 日常简洁态</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       MODAL 1: AI 双通道配置
+       ========================================================================= -->
+  <div class="modal-backdrop hidden" id="apiModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>⚙️ AI 引擎与双通道设置</h3>
+        <button type="button" class="icon-close" data-close-modal="apiModal">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="channel-radio-cards">
+          <label class="radio-card" id="cardModeNoKey">
+            <input type="radio" name="aiChannelMode" value="nokey" checked />
+            <div>
+              <div class="rc-title">📋 免 Key 半自动模式（零配置 · 完全免费）</div>
+              <div class="rc-desc">无需申请任何接口。点击功能按钮后自动组装严密 JSON 指令，一键复制去网页版 Gemini / ChatGPT 提问，把回复粘回来即可渲染成完整评分卡和闪卡。</div>
+            </div>
+          </label>
+
+          <label class="radio-card" id="cardModeApi">
+            <input type="radio" name="aiChannelMode" value="api" />
+            <div>
+              <div class="rc-title">⚡ API Key 直连模式（页面内一键全自动出结果）</div>
+              <div class="rc-desc">推荐在 Google AI Studio 免费领取 Gemini API Key（无需绑信用卡、不扣费，且原生支持识别 Task 1 图表图片）。Key 仅保存在你当前浏览器的本地存储中。</div>
+            </div>
+          </label>
+        </div>
+
+        <div class="api-config-fields" id="apiConfigFields">
+          <div class="form-row">
+            <label class="field-label" for="apiProviderSelect">接口平台</label>
+            <select id="apiProviderSelect" class="clean-select full-w">
+              <option value="gemini" selected>Google Gemini 官方接口（推荐 · 支持看图 · 有免费层）</option>
+              <option value="openai">OpenAI / DeepSeek 兼容接口（纯文本模型为主）</option>
+            </select>
+          </div>
+
+          <div id="geminiFieldsGroup">
+            <div class="form-row">
+              <label class="field-label" for="geminiApiKeyInput">Gemini API Key（在 aistudio.google.com 免费获取）</label>
+              <input type="password" id="geminiApiKeyInput" class="clean-input full-w" placeholder="粘贴 AIzaSy... 开头的免费 Key" autocomplete="off" />
+            </div>
+            <div class="form-row">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">
+                <label class="field-label" for="geminiModelSelect" style="margin:0;">Gemini 模型名称</label>
+                <button type="button" class="btn xs ghost" id="btnFetchGeminiModels" title="用上方的 Key 实时查询 Google 当前开放给你的最新可用模型">🔄 自动获取可用模型</button>
+              </div>
+              <select id="geminiModelSelect" class="clean-select full-w">
+                <option value="gemini-3.5-flash-lite" selected>gemini-3.5-flash-lite（最新默认推荐：速度快、免费额度高、支持看图）</option>
+                <option value="gemini-3.5-flash">gemini-3.5-flash（3.5 标准版 · 支持看图）</option>
+                <option value="gemini-3.5-pro">gemini-3.5-pro（3.5 深度推理版）</option>
+                <option value="custom">✍️ 自定义输入模型 ID（应对未来新版本）...</option>
+              </select>
+              <input
+                type="text"
+                id="geminiCustomModelInput"
+                class="clean-input full-w hidden"
+                style="margin-top:8px;"
+                placeholder="输入官方模型名，例如 gemini-3.5-flash-lite（带不带 models/ 均可）"
+              />
+            </div>
+          </div>
+
+          <div id="openaiFieldsGroup" class="hidden">
+            <div class="form-row">
+              <label class="field-label" for="openaiBaseUrlInput">API Base URL</label>
+              <input type="text" id="openaiBaseUrlInput" class="clean-input full-w" value="https://api.deepseek.com/v1" placeholder="例如 https://api.deepseek.com/v1" />
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="openaiApiKeyInput">API Key</label>
+              <input type="password" id="openaiApiKeyInput" class="clean-input full-w" placeholder="sk-..." autocomplete="off" />
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="openaiModelInput">模型名称 (Model ID)</label>
+              <input type="text" id="openaiModelInput" class="clean-input full-w" value="deepseek-chat" placeholder="例如 deepseek-chat 或 gpt-4o-mini" />
+            </div>
+          </div>
+
+          <div class="api-test-row">
+            <button type="button" class="btn sm outline" id="btnTestApi">🔌 测试接口连通性</button>
+            <span class="muted-hint" id="apiTestStatus"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-close-modal="apiModal">取消</button>
+        <button type="button" class="btn teal" id="btnSaveApiSettings">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       MODAL 2: 📋 免 Key 半自动工作台
+       ========================================================================= -->
+  <div class="modal-backdrop hidden" id="noKeyModal">
+    <div class="modal-box modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3 id="noKeyModalTitle">📋 免 Key 半自动工作台</h3>
+          <div class="muted-hint" id="noKeyModalSub">两步搞定：复制下方组装好的指令发给 Gemini 网页版，再把它的回复粘到第 2 步框里</div>
+        </div>
+        <button type="button" class="icon-close" data-close-modal="noKeyModal">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="error-banner hidden" id="noKeyDirectErrBanner" style="margin-top:0; margin-bottom:12px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <span id="noKeyDirectErrText"></span>
+          <button type="button" class="btn xs outline" id="btnJumpFixApiFromNoKey">⚙ 检查 API 设置</button>
+        </div>
+
+        <div class="nokey-img-alert hidden" id="noKeyImgAlert">
+          <span>📸 <strong>检测到你上传了 Task 1 图表图片</strong>：去 Gemini 网页版粘贴指令时，记得把图表图片也一起粘贴进聊天框哦！</span>
+          <button type="button" class="btn xs outline" id="btnCopyT1ImgToClip">复制图表图片</button>
+        </div>
+
+        <div class="nokey-step-box">
+          <div class="nk-step-head">
+            <span class="step-num">STEP 01</span>
+            <strong>复制已自动打包好的专属指令（含你的题目/草稿与标准返回格式）</strong>
+            <button type="button" class="btn sm teal" id="btnCopyPromptText">📋 一键复制指令</button>
+          </div>
+          <textarea id="noKeyPromptOutput" class="code-textarea" rows="5" readonly></textarea>
+        </div>
+
+        <div class="nokey-step-box" style="margin-top:14px;">
+          <div class="nk-step-head">
+            <span class="step-num">STEP 02</span>
+            <strong>把 Gemini / ChatGPT 回复的内容原样粘贴在下方（带代码框或前后文字都能自动识别）</strong>
+          </div>
+          <textarea
+            id="noKeyResponseInput"
+            class="code-textarea"
+            rows="7"
+            placeholder="在这里 Ctrl+V 粘贴 AI 回复的 JSON 内容..."
+          ></textarea>
+          <div class="error-banner hidden" id="noKeyParseError"></div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-close-modal="noKeyModal">关闭</button>
+        <button type="button" class="btn teal" id="btnParseNoKeyResponse">✨ 解析并渲染精美卡片</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       MODAL 3: 手动新建 / 编辑沉淀卡片
+       ========================================================================= -->
+  <div class="modal-backdrop hidden" id="cardEditModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="cardModalHeading">➕ 添加沉淀卡片</h3>
+        <button type="button" class="icon-close" data-close-modal="cardEditModal">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <input type="hidden" id="editCardId" value="" />
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label class="field-label" for="editCardSource">归属分类</label>
+            <select id="editCardSource" class="clean-select full-w">
+              <option value="ielts-writing">✍️ 雅思写作词伙</option>
+              <option value="ielts-speaking">🗣️ 雅思口语地道表达</option>
+              <option value="bmet">🔬 BMET 专业工程术语</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label class="field-label" for="editCardTag">细分子标签（如 Task 2 / Level 3）</label>
+            <input type="text" id="editCardTag" class="clean-input full-w" placeholder="例如：政府投资类 / Level 3 ECG" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label class="field-label" for="editCardTerm">核心英文词伙 / 术语缩写 *</label>
+          <input type="text" id="editCardTerm" class="clean-input full-w" placeholder="例如：allocate public funds to... 或 CMRR (Common-Mode Rejection Ratio)" />
+        </div>
+
+        <div class="form-row">
+          <label class="field-label" for="editCardZh">中文精准释义 *</label>
+          <input type="text" id="editCardZh" class="clean-input full-w" placeholder="中文意思或标准技术译名" />
+        </div>
+
+        <div class="form-row">
+          <label class="field-label" for="editCardNote">地道替换说明 / 词根或 ASD-STE100 原理解释</label>
+          <textarea id="editCardNote" class="clean-textarea full-w" rows="2" placeholder="为什么好、词根拆解或 1~2 句工程原理解释"></textarea>
+        </div>
+
+        <div class="form-row">
+          <label class="field-label" for="editCardExample">典型地道例句 / 医疗设备应用场景</label>
+          <textarea id="editCardExample" class="clean-textarea full-w" rows="2" placeholder="英文例句或器械实际应用场景"></textarea>
+        </div>
+
+        <div class="form-row">
+          <label class="field-label" for="editCardFr">法语对照（可选 · BMET 次级副块）</label>
+          <input type="text" id="editCardFr" class="clean-input full-w" placeholder="例如：Taux de réjection du mode commun (TRMC)" />
+        </div>
+
+        <div class="form-row">
+          <label class="field-label" for="editCardMySentence">✍️ 我自己造的句子（巩固检验）</label>
+          <textarea id="editCardMySentence" class="clean-textarea full-w" rows="2" placeholder="试着用上面的表达自己造一句，填上即自动标为「已造句掌握」"></textarea>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-close-modal="cardEditModal">取消</button>
+        <button type="button" class="btn teal" id="btnSaveCardModal">保存到沉淀库</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       MODAL 4: Task 1 图表大图查看器
+       ========================================================================= -->
+  <div class="modal-backdrop hidden" id="imgLightboxModal">
+    <div class="lightbox-inner">
+      <button type="button" class="lightbox-close" data-close-modal="imgLightboxModal">✕ 关闭大图</button>
+      <img id="lightboxImg" src="" alt="Task 1 图表原图" />
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       MODAL 5: 手动新增个人语块
+       ========================================================================= -->
+  <div class="modal-backdrop hidden" id="corpusAddModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>🧩 手动新增语块到练兵场</h3>
+        <button type="button" class="icon-close" data-close-modal="corpusAddModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label class="field-label" for="newCorpusRegister">语体分类（书面 vs 口语）</label>
+          <select id="newCorpusRegister" class="clean-select full-w">
+            <option value="writing-only">✒️ 写作书面专属（Task 1 / Task 2）</option>
+            <option value="writing-both" selected>🔁 书面与口语都能用（归在写作，打括号「口语也能用」）</option>
+            <option value="speaking-only">🗣️ 纯口语化表达（短语动词 / 口语交际句）</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="newCorpusTerm">语块表达 *</label>
+          <input type="text" id="newCorpusTerm" class="clean-input full-w" placeholder="例如：narrow the gap between A and B" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="newCorpusZh">中文释义与易错提醒</label>
+          <input type="text" id="newCorpusZh" class="clean-input full-w" placeholder="例如：缩小 A 与 B 之间的差距" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="newCorpusExample">原参考例句（盲测时默认隐藏）</label>
+          <textarea id="newCorpusExample" class="clean-textarea full-w" rows="2" placeholder="例如：Online courses help narrow the gap between urban and rural schools."></textarea>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="newCorpusOrigin">出处（如：剑17 T1 小作文批改 / 口语练习）</label>
+          <input type="text" id="newCorpusOrigin" class="clean-input full-w" placeholder="例如：日常练习积累" />
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-close-modal="corpusAddModal">取消</button>
+        <button type="button" class="btn teal" id="btnSaveNewCorpus">加入语块库</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       MODAL 6: ☁️ 手机 ⇄ 电脑双向自动云同步 (GitHub Secret Gist)
+       ========================================================================= -->
+  <div class="modal-backdrop hidden" id="cloudSyncModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>
+          <h3>☁️ 手机 ⇄ 电脑双向自动云同步</h3>
+          <div class="muted-hint">基于你自己的 GitHub 私人加密 Gist，造句状态、纠错记录与作文草稿双端实时同步</div>
+        </div>
+        <button type="button" class="icon-close" data-close-modal="cloudSyncModal">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-row">
+          <label class="field-label" for="syncGithubTokenInput">GitHub Personal Access Token（需勾选 gist 权限）</label>
+          <input type="password" id="syncGithubTokenInput" class="clean-input full-w" placeholder="粘贴 ghp_... 开头的 Token" autocomplete="off" />
+          <div class="muted-hint" style="margin-top:4px;">Token 仅保存在你当前设备的本地浏览器中，绝不会写入公开代码。</div>
+        </div>
+
+        <div class="form-row">
+          <label class="field-label" for="syncGistIdInput">私人云端同步库 ID（Gist ID · 首次留空会自动为你创建）</label>
+          <input type="text" id="syncGistIdInput" class="clean-input full-w" placeholder="首次留空即可，点下方开启后自动生成绑定" autocomplete="off" />
+        </div>
+
+        <div class="form-row">
+          <label class="field-label" for="syncPagesUrlInput">你的专属手机网页地址（部署上线后自动填入）</label>
+          <input type="text" id="syncPagesUrlInput" class="clean-input full-w" placeholder="例如：https://你的用户名.github.io/dual-studio/" />
+        </div>
+
+        <div class="form-row" style="margin-bottom:10px;">
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer; color:var(--ink);">
+            <input type="checkbox" id="syncIncludeAiKeyChk" checked />
+            <span>顺带加密同步我的 Gemini API Key（勾上后手机点开链接就能直接自动判分，无需再手动输 Key）</span>
+          </label>
+        </div>
+
+        <div class="api-test-row" style="flex-wrap:wrap;">
+          <button type="button" class="btn sm teal" id="btnEnableAndSyncNow">⚡ 连接并立即双向同步</button>
+          <button type="button" class="btn sm outline" id="btnCopyMobileMagicLink">📱 复制手机免输密码专属登录链接</button>
+          <button type="button" class="btn xs ghost danger-text" id="btnDisableCloudSync">断开本机同步</button>
+        </div>
+        <div class="muted-hint" id="cloudSyncModalStatus" style="margin-top:10px; line-height:1.55;"></div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-close-modal="cloudSyncModal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="corpus.js?v=20261208g"></script>
+  <script src="prompts.js?v=20261208g"></script>
+  <script src="app.js?v=20261208g"></script>
+</body>
+</html>
