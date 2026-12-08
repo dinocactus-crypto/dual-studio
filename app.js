@@ -1,0 +1,4701 @@
+/* ==========================================================================
+   DualStudio · Main Engine: Frosted Input Physics, Distinct Holidays & BCIT
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  const STORAGE_KEY = 'dual_studio_ielts_bmet_v1';
+  const CFG_KEY = 'dual_studio_ai_cfg_v1';
+  const ATMOS_KEY = 'dual_studio_atmos_v2';
+  const SYNC_KEY = 'dual_studio_cloud_sync_v1';
+
+  const Prompts = window.StudioPrompts;
+
+  const CITY_PRESETS = {
+    surrey:  { id: 'surrey',  name: 'Surrey',  lat: 49.1913, lon: -122.8490 },
+    burnaby: { id: 'burnaby', name: 'Burnaby', lat: 49.2500, lon: -123.0000 }
+  };
+  const PANZHIHUA_COORDS = { lat: 26.5823, lon: 101.7186 };
+
+  const THEMES = [
+    { id: 'obsidian',  icon: '🌙', label: '曜石暖夜' },
+    { id: 'pine',      icon: '🌲', label: '松烟深林' },
+    { id: 'parchment', icon: '📜', label: '暖砂羊皮纸' }
+  ];
+
+  const DOODLE_WHISPERS = [
+    '❄️ 冰霜凝于窗框，好句成于笔端',
+    '✒️ 清晰的逻辑比生僻大词更有力量',
+    '🍵 不急不躁，把想说的话一句句理顺',
+    '🫀 BCIT 5063DIPMA · 信号平稳清澈',
+    '✨ 亲手造出的句子才真正长在身上',
+    '🕯️ 护眼暖暗底色守护你的长时专注'
+  ];
+
+  /* ================= 1. State Management ================= */
+  function uid(prefix) {
+    return (prefix || 'id') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+  }
+
+  function todayStr() {
+    const d = new Date();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${m}-${day}`;
+  }
+
+  function createBlankDraft(taskType) {
+    const type = taskType || 't2';
+    const labelMap = { t2: 'Task 2 大作文', t1: 'Task 1 小作文', speaking: '口语改错 + 关键词卡' };
+    return {
+      id: uid('draft'),
+      taskType: type,
+      speakingPart: 'Part 2',
+      targetBand: '6.0-6.5',
+      title: `${labelMap[type]} · ${todayStr()}`,
+      question: '',
+      myPoints: '',
+      draft: '',
+      imageDataUrl: '',
+      ideasResult: null,
+      reviewResult: null,
+      updatedAt: Date.now()
+    };
+  }
+
+  const RETIRED_GEMINI_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro']);
+
+  function defaultConfig() {
+    return {
+      channelMode: 'nokey',
+      provider: 'gemini',
+      geminiKey: '',
+      geminiModel: 'gemini-3.5-flash-lite',
+      openaiBaseUrl: 'https://api.deepseek.com/v1',
+      openaiKey: '',
+      openaiModel: 'deepseek-chat'
+    };
+  }
+
+  function loadConfig() {
+    try {
+      const raw = localStorage.getItem(CFG_KEY);
+      if (raw) {
+        const merged = Object.assign(defaultConfig(), JSON.parse(raw));
+        const cleanM = String(merged.geminiModel || '').replace(/^models\//i, '').trim();
+        if (!cleanM || RETIRED_GEMINI_MODELS.has(cleanM)) {
+          merged.geminiModel = 'gemini-3.5-flash-lite';
+        } else {
+          merged.geminiModel = cleanM;
+        }
+        return merged;
+      }
+    } catch (_) {}
+    return defaultConfig();
+  }
+
+  function saveConfig(skipCloud) {
+    try {
+      aiCfg._updatedAt = Date.now();
+      localStorage.setItem(CFG_KEY, JSON.stringify(aiCfg));
+      if (!skipCloud && typeof scheduleCloudPush === 'function') scheduleCloudPush();
+    } catch (_) {}
+  }
+
+  function defaultAtmos() {
+    return {
+      theme: 'obsidian',
+      frostOn: true,
+      cityId: 'surrey',
+      cityName: 'Surrey',
+      lat: CITY_PRESETS.surrey.lat,
+      lon: CITY_PRESETS.surrey.lon,
+      sceneMode: 'auto',   // 'auto' | 'rain' | 'snow-gentle' | 'snow-cozy' | 'sunny' | 'starry' | 'off'
+      holidayMode: 'auto', // 'auto' | 'xmas' | 'newyear' | 'cny' | 'none'
+      cachedLocalWeather: null,
+      cachedPzhWeather: null,
+      lastWeatherFetchTs: 0
+    };
+  }
+
+  function loadAtmos() {
+    try {
+      const raw = localStorage.getItem(ATMOS_KEY);
+      if (raw) return Object.assign(defaultAtmos(), JSON.parse(raw));
+    } catch (_) {}
+    return defaultAtmos();
+  }
+
+  function saveAtmos() {
+    try {
+      localStorage.setItem(ATMOS_KEY, JSON.stringify(atmos));
+    } catch (_) {}
+  }
+
+  function loadStore() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.drafts) && parsed.drafts.length > 0) {
+          if (parsed.activeMode === 'vault') parsed.activeMode = 'ielts';
+          parsed.drafts.forEach(d => {
+            if (d.targetBand !== '6.0-6.5' && d.targetBand !== '6.5-7.0') {
+              d.targetBand = '6.0-6.5';
+            } else if (!d.question && !d.draft && !d.imageDataUrl) {
+              d.targetBand = '6.0-6.5';
+            }
+            if (typeof d.myPoints !== 'string') d.myPoints = '';
+          });
+          if (!parsed.corpusProgress || typeof parsed.corpusProgress !== 'object') parsed.corpusProgress = {};
+          if (!Array.isArray(parsed.customCorpus)) parsed.customCorpus = [];
+          if (!Array.isArray(parsed.errorLog)) parsed.errorLog = [];
+          if (!['writing', 'corpus', 'errlog'].includes(parsed.ieltsSubView)) parsed.ieltsSubView = 'writing';
+          return parsed;
+        }
+      }
+    } catch (_) {}
+
+    const firstDraft = createBlankDraft('t2');
+    return {
+      activeMode: 'ielts',
+      ieltsSubView: 'writing',
+      activeDraftId: firstDraft.id,
+      drafts: [firstDraft],
+      cards: JSON.parse(JSON.stringify(Prompts.DEMO_DATA.starter_cards)),
+      bmetHistory: [],
+      corpusProgress: {},
+      customCorpus: [],
+      errorLog: []
+    };
+  }
+
+  function saveStore(skipCloud) {
+    try {
+      if (!skipCloud) store._updatedAt = Date.now();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      const el = document.getElementById('autosaveStatus');
+      if (el) el.textContent = '已自动保存 · ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+      if (!skipCloud && typeof scheduleCloudPush === 'function') scheduleCloudPush();
+    } catch (_) {
+      showToast('⚠️ 本地存储空间接近上限，建议移除过大的图表原图或导出备份。');
+    }
+  }
+
+  function defaultSyncConfig() {
+    return {
+      enabled: false,
+      githubToken: '',
+      gistId: '',
+      pagesUrl: '',
+      syncAiKey: true,
+      lastSyncTs: 0
+    };
+  }
+
+  function loadSyncConfig() {
+    try {
+      const raw = localStorage.getItem(SYNC_KEY);
+      if (raw) return Object.assign(defaultSyncConfig(), JSON.parse(raw));
+    } catch (_) {}
+    return defaultSyncConfig();
+  }
+
+  function saveSyncConfig() {
+    try {
+      localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg));
+    } catch (_) {}
+  }
+
+  let aiCfg = loadConfig();
+  let atmos = loadAtmos();
+  let store = loadStore();
+  let syncCfg = loadSyncConfig();
+  let cloudState = {
+    pushTimer: null,
+    inFlight: false,
+    pendingPushAfterFlight: false,
+    lastPullCheckTs: 0
+  };
+
+  let ui = {
+    rightView: 'ideas',
+    bmetSubMode: 'lexicon',
+    lastCursorPos: null,
+    timerSeconds: 0,
+    timerInterval: null,
+    vaultSourceFilter: 'all',
+    vaultStatusFilter: 'all',
+    vaultSearch: '',
+    maskTerm: false,
+    maskMeaning: false,
+    pendingNoKeyCallback: null,
+    currentBmetResult: null,
+    whisperIdx: 0,
+    reachedCelebratedForDraft: {},
+    lastWordMilestone: 0,
+    lastFrostKeyTs: 0,
+    // Corpus Studio state
+    corpusRegFilter: 'all',
+    corpusStatusFilter: 'all',
+    corpusSearch: '',
+    corpusMaskTerm: false,
+    activeCorpusId: '',
+    peekExample: false,
+    showHints: false,
+    showHistory: false,
+    latestCorpusGradeById: {},
+    // Error & Review Log state
+    errLogDateFilter: 'all',
+    errLogKindFilter: 'all',
+    errLogSearch: ''
+  };
+
+  /* ================= 2. Utilities ================= */
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function showToast(msg) {
+    const stack = $('toastStack');
+    if (!stack) return;
+    const div = document.createElement('div');
+    div.className = 'toast-item';
+    div.textContent = msg;
+    stack.appendChild(div);
+    setTimeout(() => {
+      div.style.opacity = '0';
+      div.style.transition = 'opacity 0.25s ease';
+      setTimeout(() => div.remove(), 260);
+    }, 2800);
+  }
+
+  function getActiveDraft() {
+    let found = store.drafts.find(d => d.id === store.activeDraftId);
+    if (!found) {
+      found = store.drafts[0] || createBlankDraft('t2');
+      if (!store.drafts.length) store.drafts.push(found);
+      store.activeDraftId = found.id;
+    }
+    return found;
+  }
+
+  function countEnglishWords(text) {
+    if (!text || !text.trim()) return 0;
+    const matches = text.trim().match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g);
+    return matches ? matches.length : 0;
+  }
+
+  function countParagraphs(text) {
+    if (!text || !text.trim()) return 0;
+    return text.trim().split(/\n\s*\n/).filter(Boolean).length;
+  }
+
+  function openModal(id) {
+    const el = $(id);
+    if (el) el.classList.remove('hidden');
+  }
+
+  function closeModal(id) {
+    const el = $(id);
+    if (el) el.classList.add('hidden');
+  }
+
+  /* ================= 3. Weather, Distinct Holiday Stages & Frost Physics ================= */
+  let fx = {
+    activeScene: 'snow-gentle',
+    activeHoliday: 'none',
+    snowFlakes: [],
+    rainStreaks: [],
+    windowDrops: [],
+    sunMotes: [],
+    stars: [],
+    shootingStar: null,
+    // Holiday-specific continuous particle pools
+    xmasBells: [],
+    sleighArc: null,
+    nyRockets: [],
+    nyWillows: [],
+    nyTimer: 0,
+    cnyEmbers: [],
+    // Interactive & Frost Rime micro-crystals
+    sparks: [],
+    frostCrystals: [],
+    rafId: null,
+    windX: 0,
+    targetWindX: 0,
+    mouseX: -999,
+    mouseY: -999,
+    snowRgb: '242, 238, 230',
+    rainRgb: '175, 205, 235',
+    sunRgb: '246, 200, 126'
+  };
+
+  function detectCalendarHoliday() {
+    const now = new Date();
+    const m = now.getMonth() + 1;
+    const d = now.getDate();
+    if (m === 12 && d >= 23 && d <= 26) return 'xmas';
+    if ((m === 12 && d === 31) || (m === 1 && d <= 2)) return 'newyear';
+    if (m === 2 && d >= 4 && d <= 10) return 'cny';
+    return 'none';
+  }
+
+  function resolveEffectiveHoliday() {
+    return atmos.holidayMode === 'auto' ? detectCalendarHoliday() : atmos.holidayMode;
+  }
+
+  function wmoToIconAndScene(code, isDay) {
+    const day = Number(isDay) !== 0;
+    if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
+      return { icon: '❄️', scene: 'snow-gentle', desc: '降雪' };
+    }
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95) {
+      return { icon: '🌧️', scene: 'rain', desc: '降雨' };
+    }
+    if (code === 45 || code === 48) {
+      return { icon: '🌫️', scene: 'rain', desc: '薄雾' };
+    }
+    if (code === 2 || code === 3) {
+      return {
+        icon: day ? (code === 2 ? '⛅' : '☁️') : '☁️',
+        scene: day ? 'sunny' : 'starry',
+        desc: code === 2 ? '多云' : '阴'
+      };
+    }
+    return {
+      icon: day ? '☀️' : '🌙',
+      scene: day ? 'sunny' : 'starry',
+      desc: day ? '晴朗' : '晴夜'
+    };
+  }
+
+  function fallbackPzhIconByChinaClock() {
+    const utcHours = new Date().getUTCHours();
+    const cstHour = (utcHours + 8) % 24;
+    return (cstHour >= 7 && cstHour < 19) ? '☀️' : '🌙';
+  }
+
+  async function fetchSingleWeather(lat, lon) {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,is_day,weather_code&timezone=auto`;
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error('天气获取失败');
+    const data = await resp.json();
+    const c = data.current || {};
+    return {
+      temp: Math.round(Number(c.temperature_2m || 0)),
+      isDay: Number(c.is_day ?? 1),
+      code: Number(c.weather_code ?? 0)
+    };
+  }
+
+  async function refreshAllWeather(force) {
+    const now = Date.now();
+    if (!force && atmos.lastWeatherFetchTs && (now - atmos.lastWeatherFetchTs < 30 * 60 * 1000) && atmos.cachedLocalWeather) {
+      renderWeatherBadgesAndSyncScene();
+      return;
+    }
+
+    try {
+      const [localRes, pzhRes] = await Promise.allSettled([
+        fetchSingleWeather(atmos.lat, atmos.lon),
+        fetchSingleWeather(PANZHIHUA_COORDS.lat, PANZHIHUA_COORDS.lon)
+      ]);
+
+      if (localRes.status === 'fulfilled') atmos.cachedLocalWeather = localRes.value;
+      if (pzhRes.status === 'fulfilled') atmos.cachedPzhWeather = pzhRes.value;
+      atmos.lastWeatherFetchTs = now;
+      saveAtmos();
+    } catch (_) {}
+    renderWeatherBadgesAndSyncScene();
+  }
+
+  function applyFrostSetting() {
+    const on = atmos.frostOn !== false;
+    document.documentElement.setAttribute('data-frost', on ? 'on' : 'off');
+    const btn = $('btnToggleFrost');
+    if (btn) {
+      btn.classList.toggle('active', on);
+      btn.textContent = on ? '🧊 霜冻开启中' : '◌ 霜冻已关闭';
+    }
+  }
+
+  function renderWeatherBadgesAndSyncScene() {
+    // 1. 静默无字攀枝花小图标
+    const pzhGlyph = $('pzhWeatherGlyph');
+    const pzhBtn = $('pzhSilentBadge');
+    if (pzhGlyph && pzhBtn) {
+      if (atmos.cachedPzhWeather) {
+        const mapped = wmoToIconAndScene(atmos.cachedPzhWeather.code, atmos.cachedPzhWeather.isDay);
+        pzhGlyph.textContent = mapped.icon;
+        pzhBtn.title = `${atmos.cachedPzhWeather.temp}°C`;
+      } else {
+        pzhGlyph.textContent = fallbackPzhIconByChinaClock();
+        pzhBtn.title = '';
+      }
+    }
+
+    // 2. 主城市天气胶囊与窗景决策
+    let effectiveScene = atmos.sceneMode;
+    const iconEl = $('localWeatherIcon');
+    const lblEl = $('localWeatherLabel');
+    const statusEl = $('weatherSyncStatus');
+
+    const sceneIcons = {
+      'rain': '🌧️',
+      'snow-gentle': '❄️',
+      'snow-cozy': '🌨️',
+      'sunny': '☀️',
+      'starry': '🌙',
+      'off': '◌'
+    };
+
+    if (atmos.cachedLocalWeather) {
+      const mapped = wmoToIconAndScene(atmos.cachedLocalWeather.code, atmos.cachedLocalWeather.isDay);
+      if (atmos.sceneMode === 'auto') effectiveScene = mapped.scene;
+      if (iconEl) iconEl.textContent = atmos.sceneMode === 'auto' ? mapped.icon : (sceneIcons[effectiveScene] || mapped.icon);
+      if (lblEl) lblEl.textContent = `${atmos.cityName} · ${atmos.cachedLocalWeather.temp}°`;
+      if (statusEl) statusEl.textContent = `实时气象：${atmos.cityName} 当前 ${mapped.desc} ${atmos.cachedLocalWeather.temp}°C`;
+    } else {
+      if (atmos.sceneMode === 'auto') effectiveScene = 'snow-gentle';
+      if (iconEl) iconEl.textContent = sceneIcons[effectiveScene] || '❄️';
+      if (lblEl) lblEl.textContent = atmos.cityName;
+      if (statusEl) statusEl.textContent = `离线缓存模式（当前同步地设为 ${atmos.cityName}）`;
+    }
+
+    // 3. 三大节日独立舞台挂件与徽标切换（肉眼立辨！）
+    const prevHol = fx.activeHoliday;
+    const hol = resolveEffectiveHoliday();
+    fx.activeHoliday = hol;
+
+    const doodle = $('kineticDoodle');
+    if (doodle) doodle.setAttribute('data-holiday', hol);
+
+    if ($('stageXmasLights')) $('stageXmasLights').classList.toggle('hidden', hol !== 'xmas');
+    if ($('stageNewYearShimmer')) $('stageNewYearShimmer').classList.toggle('hidden', hol !== 'newyear');
+    if ($('stageCnyLanterns')) $('stageCnyLanterns').classList.toggle('hidden', hol !== 'cny');
+
+    const miniTag = $('holidayMiniTag');
+    if (miniTag) {
+      const tagMap = {
+        xmas: '🎄 XMAS EVE',
+        newyear: '🎆 NEW YEAR',
+        cny: '🏮 SPRING FEST'
+      };
+      if (tagMap[hol]) {
+        miniTag.textContent = tagMap[hol];
+        miniTag.classList.remove('hidden');
+      } else {
+        miniTag.classList.add('hidden');
+      }
+    }
+
+    // 4. 窗景层与粒子池同步
+    fx.activeScene = effectiveScene;
+    if ($('windowMistOverlay')) $('windowMistOverlay').classList.toggle('hidden', effectiveScene !== 'rain');
+    if ($('sunbeamOverlay')) $('sunbeamOverlay').classList.toggle('hidden', effectiveScene !== 'sunny');
+
+    if (fx.syncParticles) fx.syncParticles(prevHol !== hol);
+    syncWeatherModalPills();
+  }
+
+  function syncWeatherModalPills() {
+    document.querySelectorAll('.city-preset-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.cityPreset === atmos.cityId);
+    });
+    document.querySelectorAll('#sceneSelectorGrid .scene-pill').forEach(b => {
+      b.classList.toggle('active', b.dataset.scene === atmos.sceneMode);
+    });
+    document.querySelectorAll('#holidaySelectorGrid .scene-pill').forEach(b => {
+      b.classList.toggle('active', b.dataset.hol === atmos.holidayMode);
+    });
+    applyFrostSetting();
+  }
+
+  function applyTheme(themeId) {
+    const valid = THEMES.find(t => t.id === themeId) || THEMES[0];
+    atmos.theme = valid.id;
+    document.documentElement.setAttribute('data-theme', valid.id);
+    if ($('themeIcon')) $('themeIcon').textContent = valid.icon;
+    if ($('themeLabel')) $('themeLabel').textContent = valid.label;
+
+    setTimeout(() => {
+      const cs = getComputedStyle(document.documentElement);
+      fx.snowRgb = cs.getPropertyValue('--snow-rgb').trim() || '242, 238, 230';
+      fx.rainRgb = cs.getPropertyValue('--rain-rgb').trim() || '175, 205, 235';
+      fx.sunRgb  = cs.getPropertyValue('--sun-rgb').trim()  || '246, 200, 126';
+    }, 40);
+    saveAtmos();
+  }
+
+  function setDoodleState(stateName, customWhisper) {
+    const doodle = $('kineticDoodle');
+    if (doodle) doodle.setAttribute('data-state', stateName);
+    if (customWhisper) {
+      const wEl = $('doodleWhisper');
+      if (wEl) {
+        wEl.style.opacity = '0';
+        setTimeout(() => {
+          wEl.textContent = customWhisper;
+          wEl.style.opacity = '1';
+        }, 140);
+      }
+    }
+  }
+
+  function pulseDoodleBump() {
+    const doodle = $('kineticDoodle');
+    if (!doodle) return;
+    doodle.classList.add('typing-bump');
+    setTimeout(() => doodle.classList.remove('typing-bump'), 240);
+  }
+
+  /* ---- Multi-Weather, Distinct Holiday Fireworks/Lanterns & Input Frost Engine ---- */
+  function initAtmosCanvasEngine() {
+    const canvas = $('atmosCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    window.addEventListener('mousemove', e => {
+      fx.mouseX = e.clientX;
+      fx.mouseY = e.clientY;
+      const norm = (e.clientX / Math.max(window.innerWidth, 1)) - 0.5;
+      fx.targetWindX = norm * 0.45;
+    });
+
+    function makeSnowFlake(randY) {
+      const depth = Math.random();
+      const r = depth < 0.55 ? (0.9 + Math.random() * 1.3) : (depth < 0.88 ? (1.8 + Math.random() * 1.6) : (3.0 + Math.random() * 1.8));
+      return {
+        x: Math.random() * window.innerWidth,
+        y: randY ? Math.random() * window.innerHeight : -12 - Math.random() * 40,
+        r,
+        vy: 0.28 + depth * 0.68 + Math.random() * 0.25,
+        vx: (Math.random() - 0.5) * 0.32,
+        phase: Math.random() * Math.PI * 2,
+        swaySpeed: 0.008 + Math.random() * 0.014,
+        swayAmp: 0.25 + depth * 0.55,
+        alpha: 0.16 + depth * 0.42,
+        isCrystal: depth > 0.84,
+        rot: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 0.015
+      };
+    }
+
+    function makeRainStreak(randY) {
+      const depth = Math.random();
+      return {
+        x: Math.random() * (window.innerWidth + 120) - 60,
+        y: randY ? Math.random() * window.innerHeight : -30 - Math.random() * 80,
+        len: 11 + depth * 18,
+        vy: 6.5 + depth * 6.5,
+        vx: 1.1 + depth * 0.8,
+        alpha: 0.09 + depth * 0.20
+      };
+    }
+
+    function makeWindowDrop(randY) {
+      const onLeft = Math.random() < 0.5;
+      const edgeBand = Math.min(130, window.innerWidth * 0.11);
+      const x = onLeft ? (10 + Math.random() * edgeBand) : (window.innerWidth - 10 - Math.random() * edgeBand);
+      return {
+        x,
+        y: randY ? Math.random() * window.innerHeight : 20 + Math.random() * 120,
+        r: 2.2 + Math.random() * 2.4,
+        vy: 0.12 + Math.random() * 0.35,
+        pauseTicks: Math.floor(Math.random() * 90),
+        wobblePhase: Math.random() * Math.PI * 2,
+        alpha: 0.32 + Math.random() * 0.28,
+        trail: []
+      };
+    }
+
+    function makeSunMote() {
+      return {
+        x: Math.random() * window.innerWidth,
+        y: Math.random() * window.innerHeight,
+        r: 1.0 + Math.random() * 2.2,
+        vx: (Math.random() - 0.45) * 0.18,
+        vy: -0.08 - Math.random() * 0.16,
+        phase: Math.random() * Math.PI * 2,
+        alphaBase: 0.12 + Math.random() * 0.26
+      };
+    }
+
+    function makeStar() {
+      return {
+        x: Math.random() * window.innerWidth,
+        y: Math.random() * (window.innerHeight * 0.65),
+        r: 0.7 + Math.random() * 1.3,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.012 + Math.random() * 0.025,
+        alphaBase: 0.15 + Math.random() * 0.38
+      };
+    }
+
+    // 🎄 圣诞金色微光铃铛星尘
+    function makeXmasBellDust() {
+      const colors = ['#FFD166', '#EF476F', '#7CC5B6', '#FFF8E7'];
+      return {
+        x: Math.random() * window.innerWidth,
+        y: Math.random() * window.innerHeight,
+        r: 2.4 + Math.random() * 2.2,
+        vy: 0.22 + Math.random() * 0.38,
+        phase: Math.random() * Math.PI * 2,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        alpha: 0.35 + Math.random() * 0.4
+      };
+    }
+
+    // 🏮 春节上升暖橘孔明灯与金箔微光
+    function makeCnyEmber(randY) {
+      const isLanternOrb = Math.random() < 0.45;
+      return {
+        x: Math.random() * window.innerWidth,
+        y: randY ? Math.random() * window.innerHeight : window.innerHeight + 15 + Math.random() * 60,
+        r: isLanternOrb ? (3.5 + Math.random() * 3.2) : (1.5 + Math.random() * 1.8),
+        vy: -(0.35 + Math.random() * 0.55),
+        phase: Math.random() * Math.PI * 2,
+        isLanternOrb,
+        alpha: 0.45 + Math.random() * 0.4
+      };
+    }
+
+    // 🎆 跨年高空升空烟花弹
+    function launchNewYearRocket(customX) {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const x = customX || (w * 0.12 + Math.random() * (w * 0.76));
+      const targetY = 75 + Math.random() * Math.min(220, h * 0.28);
+      const palettes = [
+        ['#FDE68A', '#F59E0B', '#FFFBEB'],
+        ['#FDA4AF', '#FDE68A', '#FECDD3'],
+        ['#93C5FD', '#FDE68A', '#E0F2FE']
+      ];
+      fx.nyRockets.push({
+        x,
+        y: h * 0.55 + Math.random() * 80,
+        targetY,
+        vx: (Math.random() - 0.5) * 0.8,
+        vy: -(5.2 + Math.random() * 2.2),
+        colors: palettes[Math.floor(Math.random() * palettes.length)],
+        trail: []
+      });
+    }
+
+    function explodeWillowRocket(rk) {
+      const count = 32;
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.18;
+        const speed = 1.0 + Math.random() * 2.8;
+        fx.nyWillows.push({
+          x: rk.x,
+          y: rk.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          color: rk.colors[i % rk.colors.length],
+          life: 1.0,
+          decay: 0.0085 + Math.random() * 0.006,
+          history: []
+        });
+      }
+    }
+
+    function drawCrystal(x, y, r, rot, rgb, alpha) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
+      ctx.lineWidth = 1.05;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(-r, 0);
+        ctx.lineTo(r, 0);
+        ctx.stroke();
+        ctx.rotate(Math.PI / 3);
+      }
+      ctx.restore();
+    }
+
+    function drawFourPointStar(x, y, r, color, alpha) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = Math.max(0, alpha);
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.quadraticCurveTo(0, 0, r, 0);
+      ctx.quadraticCurveTo(0, 0, 0, r);
+      ctx.quadraticCurveTo(0, 0, -r, 0);
+      ctx.quadraticCurveTo(0, 0, 0, -r);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 🧊 输入框聚焦或打字时，从冰霜边缘震落细微六角冰晶！
+    fx.spawnInputFrostRime = function (inputEl, count) {
+      if (atmos.frostOn === false || !inputEl) return;
+      const rect = inputEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const n = count || 3;
+      for (let i = 0; i < n; i++) {
+        // 沿输入框上边缘或左右冰花角落随机生成
+        const onTop = Math.random() < 0.72;
+        const px = onTop
+          ? (rect.left + 8 + Math.random() * (rect.width - 16))
+          : (Math.random() < 0.5 ? rect.left + 3 : rect.right - 3);
+        const py = onTop ? (rect.top + 2) : (rect.top + 8 + Math.random() * Math.min(80, rect.height));
+
+        fx.frostCrystals.push({
+          x: px,
+          y: py,
+          vx: (Math.random() - 0.5) * 0.9,
+          vy: -0.35 + Math.random() * 0.85,
+          r: 2.2 + Math.random() * 2.0,
+          rot: Math.random() * Math.PI,
+          rotSpeed: (Math.random() - 0.5) * 0.06,
+          life: 1.0
+        });
+      }
+      ensureLoopRunning();
+    };
+
+    fx.syncParticles = function (holidayChanged) {
+      const s = fx.activeScene;
+      const h = fx.activeHoliday;
+
+      fx.snowFlakes = [];
+      fx.rainStreaks = [];
+      fx.windowDrops = [];
+      fx.sunMotes = [];
+      fx.stars = [];
+      fx.shootingStar = null;
+
+      if (s === 'snow-gentle' || s === 'snow-cozy') {
+        const count = s === 'snow-cozy' ? 102 : 48;
+        for (let i = 0; i < count; i++) fx.snowFlakes.push(makeSnowFlake(true));
+      } else if (s === 'rain') {
+        for (let i = 0; i < 68; i++) fx.rainStreaks.push(makeRainStreak(true));
+        for (let i = 0; i < 9; i++) fx.windowDrops.push(makeWindowDrop(true));
+      } else if (s === 'sunny') {
+        for (let i = 0; i < 30; i++) fx.sunMotes.push(makeSunMote());
+      } else if (s === 'starry') {
+        for (let i = 0; i < 38; i++) fx.stars.push(makeStar());
+      }
+
+      // Holiday continuous pools
+      fx.xmasBells = [];
+      fx.cnyEmbers = [];
+      if (holidayChanged) {
+        fx.nyRockets = [];
+        fx.nyWillows = [];
+        fx.sleighArc = null;
+      }
+
+      if (h === 'xmas') {
+        for (let i = 0; i < 24; i++) fx.xmasBells.push(makeXmasBellDust());
+        // 切换瞬间划过一道圣诞金星雪橇弧线
+        fx.sleighArc = { x: -40, y: 115, vx: 6.2, vy: -0.45, life: 1.0, trail: [] };
+      } else if (h === 'newyear') {
+        if (holidayChanged) {
+          launchNewYearRocket(window.innerWidth * 0.30);
+          setTimeout(() => launchNewYearRocket(window.innerWidth * 0.68), 320);
+        }
+      } else if (h === 'cny') {
+        for (let i = 0; i < 28; i++) fx.cnyEmbers.push(makeCnyEmber(true));
+      }
+
+      ensureLoopRunning();
+    };
+
+    fx.spawnCelebrationBurst = function (originX, originY) {
+      const hol = fx.activeHoliday;
+      if (hol === 'newyear') {
+        launchNewYearRocket(window.innerWidth * 0.35 + Math.random() * window.innerWidth * 0.35);
+      }
+      const palette = hol === 'xmas'
+        ? ['#FFD166', '#EF476F', '#2EC4B6', '#FFFDF7']
+        : (hol === 'newyear'
+          ? ['#FDE68A', '#FDA4AF', '#FFFBEB', '#93C5FD']
+          : (hol === 'cny'
+            ? ['#EF473A', '#FFD166', '#FF9F1C']
+            : ['#7CC5B6', '#DBA165', '#7EA5DE', '#F4EFE6']));
+
+      const total = 14;
+      for (let i = 0; i < total; i++) {
+        const angle = (Math.PI * 2 * i) / total + (Math.random() - 0.5) * 0.3;
+        const speed = 1.2 + Math.random() * 2.2;
+        fx.sparks.push({
+          x: originX,
+          y: originY,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 0.6,
+          r: 3.2 + Math.random() * 2.6,
+          color: palette[i % palette.length],
+          isIce: hol === 'none' || hol === 'xmas',
+          rot: Math.random() * Math.PI,
+          life: 1.0
+        });
+      }
+      ensureLoopRunning();
+    };
+
+    function hasActiveWork() {
+      return (
+        fx.activeScene !== 'off' ||
+        fx.activeHoliday !== 'none' ||
+        fx.sparks.length > 0 ||
+        fx.frostCrystals.length > 0 ||
+        fx.nyRockets.length > 0 ||
+        fx.nyWillows.length > 0
+      );
+    }
+
+    function ensureLoopRunning() {
+      if (!fx.rafId && hasActiveWork()) {
+        fx.rafId = requestAnimationFrame(tick);
+      }
+    }
+
+    function tick() {
+      if (document.hidden) {
+        fx.rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      ctx.clearRect(0, 0, w, h);
+
+      if (!hasActiveWork()) {
+        fx.rafId = null;
+        return;
+      }
+
+      fx.windX += (fx.targetWindX - fx.windX) * 0.03;
+
+      // 1. SNOW
+      for (let i = 0; i < fx.snowFlakes.length; i++) {
+        const f = fx.snowFlakes[i];
+        f.phase += f.swaySpeed;
+        f.rot += f.rotSpeed;
+        f.x += f.vx + Math.sin(f.phase) * f.swayAmp + fx.windX;
+        f.y += f.vy;
+
+        if (f.y > h + 14) { f.y = -10; f.x = Math.random() * w; }
+        if (f.x > w + 14) f.x = -10;
+        if (f.x < -14) f.x = w + 10;
+
+        if (f.isCrystal) {
+          drawCrystal(f.x, f.y, f.r, f.rot, fx.snowRgb, f.alpha);
+        } else {
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(${fx.snowRgb}, ${f.alpha})`;
+          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 2. RAIN & SLIDING WINDOW DROPLETS
+      if (fx.rainStreaks.length > 0) {
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 1.1;
+        for (let i = 0; i < fx.rainStreaks.length; i++) {
+          const r = fx.rainStreaks[i];
+          r.x += r.vx + fx.windX * 0.8;
+          r.y += r.vy;
+          if (r.y > h + 25) { r.y = -25; r.x = Math.random() * (w + 100) - 50; }
+          ctx.strokeStyle = `rgba(${fx.rainRgb}, ${r.alpha})`;
+          ctx.beginPath();
+          ctx.moveTo(r.x, r.y);
+          ctx.lineTo(r.x - r.vx * 1.8, r.y - r.len);
+          ctx.stroke();
+        }
+
+        for (let i = 0; i < fx.windowDrops.length; i++) {
+          const d = fx.windowDrops[i];
+          const dx = d.x - fx.mouseX;
+          const dy = d.y - fx.mouseY;
+          if (dx * dx + dy * dy < 1600) d.y = h + 20;
+
+          if (d.pauseTicks > 0) {
+            d.pauseTicks--;
+          } else {
+            d.wobblePhase += 0.05;
+            d.x += Math.sin(d.wobblePhase) * 0.18;
+            d.y += d.vy;
+            if (Math.random() < 0.012) d.pauseTicks = 25 + Math.floor(Math.random() * 50);
+            if (Math.random() < 0.08) {
+              d.trail.push({ x: d.x, y: d.y - d.r, a: d.alpha * 0.45 });
+              if (d.trail.length > 10) d.trail.shift();
+            }
+          }
+          if (d.y > h + 15) Object.assign(d, makeWindowDrop(false));
+
+          for (let t = 0; t < d.trail.length; t++) {
+            const pt = d.trail[t];
+            pt.a *= 0.988;
+            if (pt.a > 0.02) {
+              ctx.beginPath();
+              ctx.fillStyle = `rgba(${fx.rainRgb}, ${pt.a})`;
+              ctx.arc(pt.x, pt.y, d.r * 0.36, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(${fx.rainRgb}, ${d.alpha})`;
+          ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(255, 255, 255, ${d.alpha * 0.9})`;
+          ctx.arc(d.x - d.r * 0.3, d.y - d.r * 0.3, d.r * 0.28, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 3. SUNNY MOTES
+      for (let i = 0; i < fx.sunMotes.length; i++) {
+        const m = fx.sunMotes[i];
+        m.phase += 0.015;
+        m.x += m.vx + Math.sin(m.phase) * 0.12;
+        m.y += m.vy;
+        if (m.y < -10) { m.y = h + 10; m.x = Math.random() * w; }
+        if (m.x > w + 10) m.x = -10;
+        if (m.x < -10) m.x = w + 10;
+        const a = m.alphaBase * (0.65 + 0.35 * Math.sin(m.phase * 1.5));
+        ctx.beginPath();
+        ctx.fillStyle = `rgba(${fx.sunRgb}, ${a})`;
+        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 4. STARRY NIGHT
+      if (fx.stars.length > 0) {
+        for (let i = 0; i < fx.stars.length; i++) {
+          const st = fx.stars[i];
+          st.phase += st.speed;
+          const a = st.alphaBase * (0.45 + 0.55 * Math.sin(st.phase));
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(${fx.snowRgb}, ${a})`;
+          ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (!fx.shootingStar && Math.random() < 0.0016) {
+          fx.shootingStar = { x: w * (0.25 + Math.random() * 0.65), y: 20 + Math.random() * 140, vx: -5.8, vy: 2.6, life: 1.0 };
+        }
+        if (fx.shootingStar) {
+          const ss = fx.shootingStar;
+          ss.x += ss.vx; ss.y += ss.vy; ss.life -= 0.025;
+          const grad = ctx.createLinearGradient(ss.x, ss.y, ss.x - ss.vx * 9, ss.y - ss.vy * 9);
+          grad.addColorStop(0, `rgba(${fx.snowRgb}, ${ss.life * 0.75})`);
+          grad.addColorStop(1, `rgba(${fx.snowRgb}, 0)`);
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(ss.x, ss.y);
+          ctx.lineTo(ss.x - ss.vx * 9, ss.y - ss.vy * 9);
+          ctx.stroke();
+          if (ss.life <= 0) fx.shootingStar = null;
+        }
+      }
+
+      // 5. HOLIDAY STAGE A: 🎄 CHRISTMAS GOLDEN BELL DUST & SLEIGH STAR-ARC
+      if (fx.activeHoliday === 'xmas') {
+        for (let i = 0; i < fx.xmasBells.length; i++) {
+          const b = fx.xmasBells[i];
+          b.phase += 0.03;
+          b.x += Math.sin(b.phase) * 0.35 + fx.windX;
+          b.y += b.vy;
+          if (b.y > h + 12) { b.y = -10; b.x = Math.random() * w; }
+          const tw = b.alpha * (0.5 + 0.5 * Math.sin(b.phase * 2));
+          drawFourPointStar(b.x, b.y, b.r * 1.4, b.color, tw);
+        }
+
+        if (!fx.sleighArc && Math.random() < 0.0025) {
+          fx.sleighArc = { x: -30, y: 80 + Math.random() * 110, vx: 5.8, vy: -0.35, life: 1.0, trail: [] };
+        }
+        if (fx.sleighArc) {
+          const sl = fx.sleighArc;
+          sl.x += sl.vx;
+          sl.y += sl.vy + Math.sin(sl.x * 0.015) * 0.45;
+          sl.trail.push({ x: sl.x, y: sl.y, a: 0.85 });
+          if (sl.trail.length > 26) sl.trail.shift();
+          for (let t = 0; t < sl.trail.length; t++) {
+            const pt = sl.trail[t];
+            pt.a *= 0.94;
+            drawFourPointStar(pt.x, pt.y, 3.2 * (t / sl.trail.length), '#FFD166', pt.a);
+          }
+          drawFourPointStar(sl.x, sl.y, 6.2, '#FFFBEB', 0.95);
+          if (sl.x > w + 60) fx.sleighArc = null;
+        }
+      }
+
+      // 6. HOLIDAY STAGE B: 🎆 NEW YEAR CONTINUOUS WEEPING-WILLOW SKY FIREWORKS
+      if (fx.activeHoliday === 'newyear') {
+        fx.nyTimer++;
+        if (fx.nyTimer > 135) {
+          fx.nyTimer = 0;
+          launchNewYearRocket();
+        }
+      }
+      for (let r = fx.nyRockets.length - 1; r >= 0; r--) {
+        const rk = fx.nyRockets[r];
+        rk.trail.push({ x: rk.x, y: rk.y });
+        if (rk.trail.length > 10) rk.trail.shift();
+        rk.x += rk.vx;
+        rk.y += rk.vy;
+        rk.vy *= 0.985;
+
+        for (let t = 0; t < rk.trail.length; t++) {
+          const pt = rk.trail[t];
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(253, 230, 138, ${(t / rk.trail.length) * 0.65})`;
+          ctx.arc(pt.x, pt.y, 1.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        if (rk.y <= rk.targetY || rk.vy > -1.2) {
+          explodeWillowRocket(rk);
+          fx.nyRockets.splice(r, 1);
+        }
+      }
+      for (let wIdx = fx.nyWillows.length - 1; wIdx >= 0; wIdx--) {
+        const sp = fx.nyWillows[wIdx];
+        sp.history.push({ x: sp.x, y: sp.y });
+        if (sp.history.length > 8) sp.history.shift();
+        sp.x += sp.vx;
+        sp.y += sp.vy;
+        sp.vx *= 0.975;
+        sp.vy = sp.vy * 0.975 + 0.038; // 柳叶烟花优雅下垂重力
+        sp.life -= sp.decay;
+
+        if (sp.life <= 0) {
+          fx.nyWillows.splice(wIdx, 1);
+          continue;
+        }
+
+        if (sp.history.length > 1) {
+          ctx.save();
+          ctx.strokeStyle = sp.color;
+          ctx.globalAlpha = sp.life * 0.55;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(sp.history[0].x, sp.history[0].y);
+          for (let k = 1; k < sp.history.length; k++) {
+            ctx.lineTo(sp.history[k].x, sp.history[k].y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+        drawFourPointStar(sp.x, sp.y, 2.8, sp.color, sp.life * 0.92);
+      }
+
+      // 7. HOLIDAY STAGE C: 🏮 CNY FLOATING SKY-LANTERN WARM EMBERS
+      if (fx.activeHoliday === 'cny') {
+        for (let i = 0; i < fx.cnyEmbers.length; i++) {
+          const em = fx.cnyEmbers[i];
+          em.phase += 0.025;
+          em.x += Math.sin(em.phase) * 0.35 + fx.windX * 0.5;
+          em.y += em.vy;
+          if (em.y < -18) Object.assign(em, makeCnyEmber(false));
+
+          if (em.isLanternOrb) {
+            const grad = ctx.createRadialGradient(em.x, em.y, 0.5, em.x, em.y, em.r * 2.2);
+            grad.addColorStop(0, `rgba(255, 220, 130, ${em.alpha})`);
+            grad.addColorStop(0.5, `rgba(235, 82, 56, ${em.alpha * 0.65})`);
+            grad.addColorStop(1, 'rgba(235, 82, 56, 0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(em.x, em.y, em.r * 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            drawFourPointStar(em.x, em.y, em.r * 1.4, '#FFD166', em.alpha * 0.75);
+          }
+        }
+      }
+
+      // 8. 🧊 INPUT FROST-RIME CRYSTALS (打字与聚焦时边缘震落的细微冰晶！)
+      for (let fIdx = fx.frostCrystals.length - 1; fIdx >= 0; fIdx--) {
+        const fc = fx.frostCrystals[fIdx];
+        fc.x += fc.vx;
+        fc.y += fc.vy;
+        fc.vy += 0.022;
+        fc.rot += fc.rotSpeed;
+        fc.life -= 0.022;
+        if (fc.life <= 0) {
+          fx.frostCrystals.splice(fIdx, 1);
+          continue;
+        }
+        drawCrystal(fc.x, fc.y, fc.r, fc.rot, '205, 240, 255', fc.life * 0.82);
+      }
+
+      // 9. CLICK CELEBRATION SPARKS
+      for (let j = fx.sparks.length - 1; j >= 0; j--) {
+        const sp = fx.sparks[j];
+        sp.x += sp.vx;
+        sp.y += sp.vy;
+        sp.vy += 0.032;
+        sp.rot += 0.04;
+        sp.life -= 0.015;
+        if (sp.life <= 0) {
+          fx.sparks.splice(j, 1);
+          continue;
+        }
+        if (sp.isIce && j % 2 === 0) {
+          drawCrystal(sp.x, sp.y, sp.r, sp.rot, fx.snowRgb, sp.life * 0.85);
+        } else {
+          drawFourPointStar(sp.x, sp.y, sp.r * 1.25, sp.color, sp.life * 0.9);
+        }
+      }
+
+      fx.rafId = requestAnimationFrame(tick);
+    }
+
+    fx.syncParticles(false);
+  }
+
+  /* ================= 4. Interactive Untangle Progress Loom ================= */
+  function updateUntangleLoom() {
+    const d = getActiveDraft();
+    const words = countEnglishWords(d.draft);
+    const target = d.taskType === 't1' ? 150 : (d.taskType === 't2' ? 250 : 120);
+
+    const s1 = Boolean(d.ideasResult || d.question.trim().length > 15);
+    const s2 = words >= target;
+    const s3 = Boolean(d.reviewResult);
+
+    if ($('loomTag1')) $('loomTag1').classList.toggle('lit-1', s1);
+    if ($('loomTag2')) $('loomTag2').classList.toggle('lit-2', s2);
+    if ($('loomTag3')) $('loomTag3').classList.toggle('lit-3', s3);
+
+    if ($('loomStrand1')) $('loomStrand1').classList.toggle('lit', s1);
+    if ($('loomStrand2')) $('loomStrand2').classList.toggle('lit', s2);
+    if ($('loomStrand3')) $('loomStrand3').classList.toggle('lit', s3);
+
+    if ($('loomCenterNode')) $('loomCenterNode').classList.toggle('lit', s1 || s2);
+    if ($('loomEndNode')) $('loomEndNode').classList.toggle('lit', s3);
+
+    const statusBadge = $('loomRightStatus');
+    if (statusBadge) {
+      const doneCount = [s1, s2, s3].filter(Boolean).length;
+      if (s3) {
+        statusBadge.textContent = '✨ 已精修定稿';
+        statusBadge.classList.add('done');
+      } else if (doneCount > 0) {
+        statusBadge.textContent = `理顺中 ${doneCount}/3`;
+        statusBadge.classList.remove('done');
+      } else {
+        statusBadge.textContent = '待理顺 0/3';
+        statusBadge.classList.remove('done');
+      }
+    }
+  }
+
+  /* ================= 5. Dual-Channel AI Dispatcher ================= */
+  function updateChannelBadge() {
+    const dot = $('channelDot');
+    const lbl = $('channelLabel');
+    const hasValidKey = aiCfg.channelMode === 'api' && (
+      (aiCfg.provider === 'gemini' && aiCfg.geminiKey.trim()) ||
+      (aiCfg.provider === 'openai' && aiCfg.openaiKey.trim())
+    );
+
+    if (hasValidKey) {
+      dot.classList.add('online');
+      lbl.textContent = aiCfg.provider === 'gemini' ? '⚡ Gemini 直连' : '⚡ API 直连';
+    } else {
+      dot.classList.remove('online');
+      lbl.textContent = '📋 免 Key 半自动';
+    }
+  }
+
+  async function callDirectApi(promptText, imageDataUrl) {
+    if (aiCfg.provider === 'gemini') {
+      const key = aiCfg.geminiKey.trim();
+      if (!key) throw new Error('尚未填写 Gemini API Key');
+      let model = String(aiCfg.geminiModel || 'gemini-3.5-flash-lite').replace(/^models\//i, '').trim();
+      if (!model || RETIRED_GEMINI_MODELS.has(model)) model = 'gemini-3.5-flash-lite';
+
+      const parts = [{ text: promptText }];
+      if (imageDataUrl && imageDataUrl.startsWith('data:image/')) {
+        const commaIdx = imageDataUrl.indexOf(',');
+        const meta = imageDataUrl.slice(5, commaIdx);
+        const mimeType = meta.split(';')[0] || 'image/jpeg';
+        const base64Data = imageDataUrl.slice(commaIdx + 1);
+        parts.unshift({ inline_data: { mime_type: mimeType, data: base64Data } });
+      }
+
+      const doGeminiFetch = async (targetModel, useJsonMime) => {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(key)}`;
+        const genCfg = useJsonMime
+          ? { temperature: 0.35, maxOutputTokens: 4096, responseMimeType: 'application/json' }
+          : { temperature: 0.35, maxOutputTokens: 4096 };
+        return fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig: genCfg
+          })
+        });
+      };
+
+      const sleepMs = ms => new Promise(res => setTimeout(res, ms));
+
+      const discoverAvailableGeminiModels = async () => {
+        const listResp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+        if (!listResp.ok) return [];
+        const listData = await listResp.json();
+        const avail = (listData.models || [])
+          .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+          .map(m => String(m.name || '').replace(/^models\//, ''))
+          .filter(name => /^gemini-/i.test(name) && !RETIRED_GEMINI_MODELS.has(name) && !/tts|image|embedding|veo|imagen|audio/i.test(name));
+        avail.sort((a, b) => {
+          const score = s => (s.includes('3.5-flash-lite') ? 0 : (s.includes('flash-lite') ? 1 : (s.includes('3.5-flash') ? 2 : (s.includes('flash') ? 3 : 4))));
+          return score(a) - score(b);
+        });
+        return avail;
+      };
+
+      const readErrDetail = async response => {
+        let detail = `HTTP ${response.status}`;
+        try {
+          const ej = await response.json();
+          if (ej.error && ej.error.message) detail = ej.error.message;
+        } catch (_) {}
+        return detail;
+      };
+
+      const isTransientOverload = (status, msg) =>
+        status === 503 || status === 502 || status === 504 ||
+        /high demand|overloaded|temporarily unavailable|spikes in demand|UNAVAILABLE/i.test(msg);
+
+      let resp = await doGeminiFetch(model, true);
+      if (!resp.ok) {
+        let errDetail = await readErrDetail(resp);
+
+        // A) 高峰拥堵（high demand / 503）：先等 0.9 秒原模型重试一次；若仍拥堵，自动无缝切换到账号下其他可用兄弟模型！
+        if (isTransientOverload(resp.status, errDetail)) {
+          await sleepMs(900);
+          resp = await doGeminiFetch(model, true);
+          if (!resp.ok) {
+            errDetail = await readErrDetail(resp);
+            let backupPool = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-pro'].filter(m => m !== model);
+            try {
+              const discovered = await discoverAvailableGeminiModels();
+              discovered.forEach(dm => {
+                if (dm !== model && !backupPool.includes(dm)) backupPool.push(dm);
+              });
+            } catch (_) {}
+
+            for (let i = 0; i < Math.min(backupPool.length, 3); i++) {
+              const altModel = backupPool[i];
+              const altResp = await doGeminiFetch(altModel, true);
+              if (altResp.ok) {
+                resp = altResp;
+                break;
+              }
+            }
+          }
+        }
+
+        // B) 若仍未成功，处理模型下线/404 或 JSON mode 兼容降级
+        if (!resp.ok) {
+          const suggestedMatch = errDetail.match(/use\s+models\/([a-zA-Z0-9._-]+)/i);
+          let fallbackModel = (suggestedMatch && suggestedMatch[1] && suggestedMatch[1] !== model) ? suggestedMatch[1] : '';
+          if (!fallbackModel && (resp.status === 404 || /no longer available|not found|not supported for generateContent/i.test(errDetail))) {
+            try {
+              const avail = await discoverAvailableGeminiModels();
+              fallbackModel = avail[0] || '';
+            } catch (_) {}
+          }
+
+          if (fallbackModel && fallbackModel !== model) {
+            model = fallbackModel;
+            aiCfg.geminiModel = fallbackModel;
+            saveConfig();
+            resp = await doGeminiFetch(fallbackModel, true);
+            if (!resp.ok) {
+              const retryErr = await readErrDetail(resp);
+              if (/responseMimeType|mime_type|JSON mode/i.test(retryErr)) {
+                resp = await doGeminiFetch(fallbackModel, false);
+              }
+              if (!resp.ok) throw new Error(`Gemini 接口请求失败 (${retryErr})`);
+            }
+          } else if (/responseMimeType|mime_type|JSON mode/i.test(errDetail)) {
+            resp = await doGeminiFetch(model, false);
+            if (!resp.ok) throw new Error(`Gemini 接口请求失败 (${errDetail})`);
+          } else {
+            throw new Error(`Gemini 接口请求失败 (${errDetail})`);
+          }
+        }
+      }
+
+      const data = await resp.json();
+      // 关键：过滤掉 Gemini 2.5 / 3.5 思考模型的 thought: true 内部推理片段，只取正式 JSON 回复！
+      const rawParts = data?.candidates?.[0]?.content?.parts || [];
+      const nonThoughtParts = rawParts.filter(p => !p.thought && typeof p.text === 'string');
+      const outText = (nonThoughtParts.length ? nonThoughtParts : rawParts)
+        .map(p => p.text || '')
+        .join('\n')
+        .trim();
+      if (!outText) {
+        const blockReason = data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason || '空响应';
+        throw new Error(`Gemini 未返回有效文本 (${blockReason})`);
+      }
+      return Prompts.parseAiJson(outText);
+    } else {
+      const key = aiCfg.openaiKey.trim();
+      if (!key) throw new Error('尚未填写 API Key');
+      const base = (aiCfg.openaiBaseUrl || 'https://api.deepseek.com/v1').replace(/\/+$/, '');
+      const model = aiCfg.openaiModel || 'deepseek-chat';
+
+      const resp = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
+        body: JSON.stringify({
+          model,
+          temperature: 0.35,
+          messages: [
+            { role: 'system', content: 'You are a rigorous academic IELTS & BCIT BMET assistant. Always output strictly valid JSON only.' },
+            { role: 'user', content: promptText }
+          ]
+        })
+      });
+
+      if (!resp.ok) {
+        let errDetail = `HTTP ${resp.status}`;
+        try {
+          const errJson = await resp.json();
+          if (errJson.error && errJson.error.message) errDetail = errJson.error.message;
+        } catch (_) {}
+        throw new Error(`API 请求失败 (${errDetail})`);
+      }
+
+      const data = await resp.json();
+      const outText = data?.choices?.[0]?.message?.content || '';
+      return Prompts.parseAiJson(outText);
+    }
+  }
+
+  async function runAiWorkflow(opts) {
+    const { title, promptText, imageDataUrl, loadingEl, loadingTextEl, loadingMsg, onSuccess } = opts;
+    const canDirectApi = aiCfg.channelMode === 'api' && (
+      (aiCfg.provider === 'gemini' && aiCfg.geminiKey.trim()) ||
+      (aiCfg.provider === 'openai' && aiCfg.openaiKey.trim())
+    );
+
+    if (!canDirectApi) {
+      openNoKeyWorkbench(title, promptText, imageDataUrl, onSuccess);
+      return;
+    }
+
+    if (imageDataUrl && aiCfg.provider === 'openai') {
+      showToast('💡 提示：纯文本兼容接口通常不支持直接看图，建议切换 Gemini 接口或使用免 Key 模式贴图。');
+    }
+
+    if (loadingEl) loadingEl.classList.remove('hidden');
+    if (loadingTextEl && loadingMsg) loadingTextEl.textContent = loadingMsg;
+    setDoodleState('thinking', '✨ AI 正在推演结构...');
+
+    try {
+      const parsed = await callDirectApi(promptText, imageDataUrl);
+      if (loadingEl) loadingEl.classList.add('hidden');
+      restoreModeDoodle();
+      onSuccess(parsed);
+    } catch (err) {
+      if (loadingEl) loadingEl.classList.add('hidden');
+      restoreModeDoodle();
+      showToast('⚠️ 直连异常：' + err.message);
+      openNoKeyWorkbench(title + '（直连备用通道）', promptText, imageDataUrl, onSuccess, err.message);
+    }
+  }
+
+  function openNoKeyWorkbench(title, promptText, imageDataUrl, onSuccess, directErrMsg) {
+    $('noKeyModalTitle').textContent = '📋 ' + title;
+    $('noKeyPromptOutput').value = promptText;
+    $('noKeyResponseInput').value = '';
+    $('noKeyParseError').classList.add('hidden');
+    $('noKeyImgAlert').classList.toggle('hidden', !imageDataUrl);
+    const directBanner = $('noKeyDirectErrBanner');
+    const directText = $('noKeyDirectErrText');
+    if (directBanner && directText) {
+      if (directErrMsg) {
+        directText.textContent = '⚠️ 本次自动直连未成功，原因：' + directErrMsg;
+        directBanner.classList.remove('hidden');
+        directBanner.style.display = 'flex';
+      } else {
+        directBanner.classList.add('hidden');
+        directBanner.style.display = '';
+      }
+    }
+    ui.pendingNoKeyCallback = onSuccess;
+    openModal('noKeyModal');
+  }
+
+  /* ================= 5B. Bidirectional GitHub Gist Cloud Sync (Phone ⇄ PC) ================= */
+  const GIST_FILENAME = 'dual_studio_sync_v1.json';
+
+  function updateCloudSyncBadge(stateText, isOnline) {
+    const dot = $('cloudSyncDot');
+    const lbl = $('cloudSyncLabel');
+    if (!dot || !lbl) return;
+    const active = typeof isOnline === 'boolean' ? isOnline : Boolean(syncCfg.enabled && syncCfg.githubToken && syncCfg.gistId);
+    dot.classList.toggle('online', active);
+    if (stateText) {
+      lbl.textContent = stateText;
+    } else if (active) {
+      const timeStr = syncCfg.lastSyncTs
+        ? new Date(syncCfg.lastSyncTs).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+        : '已就绪';
+      lbl.textContent = `☁️ 已同步 ${timeStr}`;
+    } else {
+      lbl.textContent = '☁️ 手机云同步';
+    }
+  }
+
+  function buildCloudPayload() {
+    // 为保证手机流量极速同步（<30KB），草稿列表里超大的 base64 图表截图不塞入高频同步包，只同步全部文字、状态、造句与纠错记录
+    const lightDrafts = (store.drafts || []).map(d => {
+      const copy = Object.assign({}, d);
+      if (copy.imageDataUrl && copy.imageDataUrl.length > 40000) {
+        delete copy.imageDataUrl;
+      }
+      return copy;
+    });
+
+    const payload = {
+      schemaVersion: 1,
+      pushedAt: Date.now(),
+      store: {
+        _updatedAt: store._updatedAt || Date.now(),
+        activeMode: store.activeMode || 'ielts',
+        ieltsSubView: store.ieltsSubView || 'writing',
+        activeDraftId: store.activeDraftId || '',
+        drafts: lightDrafts,
+        cards: store.cards || [],
+        bmetHistory: store.bmetHistory || [],
+        corpusProgress: store.corpusProgress || {},
+        customCorpus: store.customCorpus || [],
+        errorLog: store.errorLog || []
+      }
+    };
+
+    if (syncCfg.syncAiKey !== false) {
+      payload.aiCfg = Object.assign({}, aiCfg);
+    }
+    return payload;
+  }
+
+  function mergeRemoteIntoLocal(remotePayload) {
+    if (!remotePayload || !remotePayload.store) return false;
+    const rs = remotePayload.store;
+    let changed = false;
+
+    // 1. 逐语块智能合并 corpusProgress（按每个语块自己的 updatedAt 取最新状态，且合并所有历史造句不丢失！）
+    const localCP = store.corpusProgress || {};
+    const remoteCP = rs.corpusProgress || {};
+    const allChunkIds = new Set([...Object.keys(localCP), ...Object.keys(remoteCP)]);
+    const mergedCP = {};
+    allChunkIds.forEach(cid => {
+      const lp = localCP[cid];
+      const rp = remoteCP[cid];
+      if (lp && !rp) {
+        mergedCP[cid] = lp;
+      } else if (!lp && rp) {
+        mergedCP[cid] = rp;
+        changed = true;
+      } else if (lp && rp) {
+        const lTs = lp.updatedAt || 0;
+        const rTs = rp.updatedAt || 0;
+        const newer = rTs >= lTs ? rp : lp;
+        // 合并 attempts 去重
+        const attMap = new Map();
+        [...(rp.attempts || []), ...(lp.attempts || [])].forEach(a => {
+          if (!a || !a.sentence) return;
+          const k = `${a.date || ''}::${a.sentence.trim()}`;
+          if (!attMap.has(k)) attMap.set(k, a);
+        });
+        const mergedAttempts = Array.from(attMap.values()).slice(0, 25);
+        const hintSet = Array.from(new Set([...(lp.aiHints || []), ...(rp.aiHints || [])]));
+        mergedCP[cid] = {
+          status: newer.status || 'todo',
+          draftSentence: newer.draftSentence || '',
+          attempts: mergedAttempts,
+          aiHints: hintSet,
+          updatedAt: Math.max(lTs, rTs)
+        };
+        if (rTs > lTs || mergedAttempts.length !== (lp.attempts || []).length) changed = true;
+      }
+    });
+    store.corpusProgress = mergedCP;
+
+    // 2. 合并自定义新增语块 customCorpus
+    const customMap = new Map();
+    [...(rs.customCorpus || []), ...(store.customCorpus || [])].forEach(it => {
+      if (it && it.id && !customMap.has(it.id)) {
+        customMap.set(it.id, it);
+      }
+    });
+    if (customMap.size !== (store.customCorpus || []).length) changed = true;
+    store.customCorpus = Array.from(customMap.values());
+
+    // 3. 合并纠错复盘本 errorLog（按 key: date::kind::topic 合并 records）
+    const errMap = new Map();
+    [...(store.errorLog || []), ...(rs.errorLog || [])].forEach(u => {
+      if (!u || !u.key) return;
+      if (!errMap.has(u.key)) {
+        errMap.set(u.key, JSON.parse(JSON.stringify(u)));
+      } else {
+        const cur = errMap.get(u.key);
+        const recSet = new Map();
+        [...(cur.records || []), ...(u.records || [])].forEach(r => {
+          if (!r) return;
+          const rk = `${r.original || ''}::${r.corrected || ''}`;
+          if (!recSet.has(rk)) recSet.set(rk, r);
+        });
+        cur.records = Array.from(recSet.values());
+        cur.updatedAt = Math.max(cur.updatedAt || 0, u.updatedAt || 0);
+      }
+    });
+    const mergedErrList = Array.from(errMap.values()).sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+    if (JSON.stringify(mergedErrList) !== JSON.stringify(store.errorLog || [])) changed = true;
+    store.errorLog = mergedErrList;
+
+    // 4. 合并作文草稿 drafts（按 id 取 updatedAt 更新的一版，同时保留本机未上传的大体积图片）
+    const localDraftMap = new Map((store.drafts || []).map(d => [d.id, d]));
+    (rs.drafts || []).forEach(rd => {
+      if (!rd || !rd.id) return;
+      const ld = localDraftMap.get(rd.id);
+      if (!ld) {
+        // 如果是远端初始空白未写字的默认草稿且本地已有草稿，跳过无意义空白草稿堆积
+        const isBlank = !rd.question && !rd.draft && !rd.ideasResult && !rd.reviewResult;
+        if (!isBlank || localDraftMap.size === 0) {
+          localDraftMap.set(rd.id, rd);
+          changed = true;
+        }
+      } else if ((rd.updatedAt || 0) > (ld.updatedAt || 0)) {
+        const preservedImg = rd.imageDataUrl || ld.imageDataUrl || '';
+        localDraftMap.set(rd.id, Object.assign({}, rd, { imageDataUrl: preservedImg }));
+        changed = true;
+      }
+    });
+    store.drafts = Array.from(localDraftMap.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    if (!store.drafts.some(d => d.id === store.activeDraftId) && store.drafts[0]) {
+      store.activeDraftId = store.drafts[0].id;
+    }
+
+    // 5. 同步加密的 Gemini API Key 配置（让手机免输 Key 直接自动打分）
+    if (syncCfg.syncAiKey !== false && remotePayload.aiCfg) {
+      const rAi = remotePayload.aiCfg;
+      const localHasKey = Boolean((aiCfg.geminiKey || '').trim() || (aiCfg.openaiKey || '').trim());
+      const remoteHasKey = Boolean((rAi.geminiKey || '').trim() || (rAi.openaiKey || '').trim());
+      if ((!localHasKey && remoteHasKey) || ((rAi._updatedAt || 0) > (aiCfg._updatedAt || 0) && remoteHasKey)) {
+        aiCfg = Object.assign(defaultConfig(), rAi);
+        saveConfig(true);
+        updateChannelBadge();
+        changed = true;
+      }
+    }
+
+    store._updatedAt = Math.max(store._updatedAt || 0, rs._updatedAt || 0);
+    if (changed) {
+      saveStore(true);
+      renderActiveDraftToEditor();
+      syncIeltsSubView();
+      renderBmetHistory();
+    }
+    return changed;
+  }
+
+  async function ensureOrSyncGist(mode) {
+    // mode: 'pull' | 'push' | 'both'
+    if (!syncCfg.enabled || !syncCfg.githubToken.trim()) return;
+    if (cloudState.inFlight) {
+      if (mode === 'push') cloudState.pendingPushAfterFlight = true;
+      return;
+    }
+    cloudState.inFlight = true;
+    updateCloudSyncBadge('☁️ 同步中...', true);
+
+    const headers = {
+      'Accept': 'application/vnd.github+json',
+      'Authorization': `Bearer ${syncCfg.githubToken.trim()}`,
+      'X-GitHub-Api-Version': '2022-11-28'
+    };
+
+    try {
+      // 如果还没有 gistId，先看看账号下是否已有同名同步 Gist，没有就自动新建一个私人加密 Gist
+      if (!syncCfg.gistId.trim()) {
+        const listResp = await fetch('https://api.github.com/gists?per_page=30', { headers, cache: 'no-store' });
+        if (!listResp.ok) throw new Error(`GitHub Token 验证失败 (HTTP ${listResp.status})`);
+        const gists = await listResp.json();
+        const found = Array.isArray(gists) ? gists.find(g => g.files && g.files[GIST_FILENAME]) : null;
+        if (found) {
+          syncCfg.gistId = found.id;
+          saveSyncConfig();
+        } else {
+          const createResp = await fetch('https://api.github.com/gists', {
+            method: 'POST',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
+            body: JSON.stringify({
+              description: 'DualStudio Personal Study Sync (Private)',
+              public: false,
+              files: {
+                [GIST_FILENAME]: { content: JSON.stringify(buildCloudPayload(), null, 2) }
+              }
+            })
+          });
+          if (!createResp.ok) throw new Error(`创建私人云同步库失败 (HTTP ${createResp.status})`);
+          const created = await createResp.json();
+          syncCfg.gistId = created.id;
+          syncCfg.lastSyncTs = Date.now();
+          saveSyncConfig();
+          updateCloudSyncBadge();
+          cloudState.inFlight = false;
+          return;
+        }
+      }
+
+      // 拉取云端最新数据并做无损合并
+      if (mode === 'pull' || mode === 'both') {
+        const getResp = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncCfg.gistId.trim())}`, {
+          headers,
+          cache: 'no-store'
+        });
+        if (!getResp.ok) throw new Error(`拉取云端进度失败 (HTTP ${getResp.status})`);
+        const gistData = await getResp.json();
+        const rawContent = gistData?.files?.[GIST_FILENAME]?.content;
+        if (rawContent) {
+          try {
+            const remoteObj = JSON.parse(rawContent);
+            mergeRemoteIntoLocal(remoteObj);
+          } catch (_) {}
+        }
+      }
+
+      // 推送合并后的最新数据回云端
+      if (mode === 'push' || mode === 'both') {
+        const patchResp = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncCfg.gistId.trim())}`, {
+          method: 'PATCH',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
+          body: JSON.stringify({
+            files: {
+              [GIST_FILENAME]: { content: JSON.stringify(buildCloudPayload(), null, 2) }
+            }
+          })
+        });
+        if (!patchResp.ok) throw new Error(`上传云端进度失败 (HTTP ${patchResp.status})`);
+      }
+
+      syncCfg.lastSyncTs = Date.now();
+      saveSyncConfig();
+      updateCloudSyncBadge();
+    } catch (err) {
+      updateCloudSyncBadge('☁️ 同步重试', false);
+      const st = $('cloudSyncModalStatus');
+      if (st) {
+        st.textContent = '❌ 同步异常：' + err.message;
+        st.style.color = 'var(--danger)';
+      }
+    } finally {
+      cloudState.inFlight = false;
+      if (cloudState.pendingPushAfterFlight) {
+        cloudState.pendingPushAfterFlight = false;
+        scheduleCloudPush();
+      }
+    }
+  }
+
+  function scheduleCloudPush() {
+    if (!syncCfg.enabled || !syncCfg.githubToken.trim()) return;
+    if (cloudState.pushTimer) clearTimeout(cloudState.pushTimer);
+    cloudState.pushTimer = setTimeout(() => {
+      ensureOrSyncGist('both');
+    }, 1100);
+  }
+
+  function checkUrlHashSyncLogin() {
+    const hash = window.location.hash || '';
+    if (!hash.startsWith('#sync=')) return false;
+    try {
+      const encoded = hash.slice(6).trim();
+      const jsonStr = decodeURIComponent(escape(atob(encoded)));
+      const parsed = JSON.parse(jsonStr);
+      if (parsed && parsed.t) {
+        syncCfg.enabled = true;
+        syncCfg.githubToken = String(parsed.t).trim();
+        if (parsed.g) syncCfg.gistId = String(parsed.g).trim();
+        if (window.location.protocol.startsWith('http')) {
+          syncCfg.pagesUrl = window.location.origin + window.location.pathname;
+        }
+        saveSyncConfig();
+        // 立即擦除地址栏里的 #sync=...，保护密钥不留在地址栏历史
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+        setTimeout(() => {
+          showToast('📱 手机专属云同步已自动激活！正在拉取你的最新语块进度...');
+          ensureOrSyncGist('pull');
+        }, 250);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function generateMobileMagicLink() {
+    const token = (syncCfg.githubToken || '').trim();
+    if (!token) return '';
+    let baseUrl = (syncCfg.pagesUrl || '').trim();
+    if (!baseUrl && window.location.protocol.startsWith('http')) {
+      baseUrl = window.location.origin + window.location.pathname;
+    }
+    if (!baseUrl) return '';
+    if (!baseUrl.endsWith('/') && !baseUrl.endsWith('.html')) baseUrl += '/';
+    const payloadStr = JSON.stringify({ t: token, g: (syncCfg.gistId || '').trim() });
+    const b64 = btoa(unescape(encodeURIComponent(payloadStr)));
+    return `${baseUrl}#sync=${b64}`;
+  }
+
+  /* ================= 6. Mode Switching ================= */
+  function restoreModeDoodle() {
+    const hol = fx.activeHoliday;
+    const holPrefix = hol === 'xmas' ? '🎄 ' : (hol === 'newyear' ? '🎆 ' : (hol === 'cny' ? '🏮 ' : ''));
+    const modeWhispers = {
+      ielts: `${holPrefix}✒️ 静心雕琢学术逻辑`,
+      vault: `${holPrefix}🗂️ 遮挡回想 · 造句内化`,
+      bmet:  `${holPrefix}🫀 BCIT 5063DIPMA · 工程精析`
+    };
+    const m = store.activeMode || 'ielts';
+    setDoodleState(m, modeWhispers[m]);
+  }
+
+  function switchMode(mode) {
+    store.activeMode = mode;
+    saveStore();
+
+    document.querySelectorAll('.mode-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mode === mode);
+    });
+    document.querySelectorAll('.workspace-view').forEach(v => {
+      v.classList.toggle('active', v.id === 'view-' + mode);
+    });
+
+    const dot = $('brandAccentDot');
+    if (dot) dot.classList.toggle('bmet-active', mode === 'bmet');
+
+    restoreModeDoodle();
+
+    if (mode === 'vault') renderVault();
+    if (mode === 'bmet') renderBmetHistory();
+  }
+
+  /* ================= 7. Mode 1: IELTS Studio ================= */
+  function renderDraftSelector() {
+    const sel = $('draftHistorySelect');
+    const tagMap = { t2: 'T2', t1: 'T1', speaking: '口语' };
+    sel.innerHTML = store.drafts.map(d => {
+      const snippet = (d.question || d.draft || '未命名练习').replace(/\s+/g, ' ').slice(0, 20);
+      const selected = d.id === store.activeDraftId ? 'selected' : '';
+      return `<option value="${esc(d.id)}" ${selected}>[${tagMap[d.taskType] || '练习'}] ${esc(snippet)}</option>`;
+    }).join('');
+  }
+
+  function renderActiveDraftToEditor() {
+    const d = getActiveDraft();
+    renderDraftSelector();
+
+    document.querySelectorAll('.task-btn').forEach(b => {
+      if (store.ieltsSubView === 'corpus') {
+        b.classList.toggle('active', b.dataset.task === 'corpus');
+      } else if (store.ieltsSubView === 'errlog') {
+        b.classList.toggle('active', b.dataset.task === 'errlog');
+      } else {
+        b.classList.toggle('active', b.dataset.task === d.taskType);
+      }
+    });
+
+    const bandVal = d.targetBand === '6.5-7.0' ? '6.5-7.0' : '6.0-6.5';
+    d.targetBand = bandVal;
+    $('targetBandSelect').value = bandVal;
+    $('questionInput').value = d.question || '';
+    if ($('t1MyPointsInput')) $('t1MyPointsInput').value = d.myPoints || '';
+    $('draftEditor').value = d.draft || '';
+
+    const eyebrow = $('promptEyebrow');
+    const subHint = $('promptSubHint');
+    const spSeg = $('speakingPartSeg');
+    const imgZone = $('t1ImageZone');
+    const myPtsBox = $('t1MyPointsBox');
+
+    if (d.taskType === 't1') {
+      eyebrow.textContent = 'TASK 1 CHART / PROCESS PROMPT';
+      subHint.textContent = '贴入图表截图，先在下方「我标的点」写好自己标的点，再点右侧「审题与思路启发」核对';
+      spSeg.classList.add('hidden');
+      imgZone.classList.remove('hidden');
+      if (myPtsBox) myPtsBox.classList.remove('hidden');
+      $('questionInput').placeholder = '粘贴 Task 1 题目说明（如：The chart below shows the percentage of households...），并在下方贴入图表截图...';
+    } else if (d.taskType === 'speaking') {
+      eyebrow.textContent = 'SPEAKING TOPIC / CUE CARD';
+      subHint.textContent = '贴入话题卡或问题，把草稿打在下面，只改错并生成四步关键词卡（盖住草稿自己讲）';
+      spSeg.classList.remove('hidden');
+      imgZone.classList.add('hidden');
+      if (myPtsBox) myPtsBox.classList.add('hidden');
+      document.querySelectorAll('.sp-part-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.sp === (d.speakingPart || 'Part 2'));
+      });
+      $('questionInput').placeholder = '粘贴口语题目（如：Describe a skill that took you a long time to learn...）';
+    } else {
+      eyebrow.textContent = 'TASK 2 ESSAY PROMPT';
+      subHint.textContent = '粘贴大作文题目；缺观点可直接点右侧「💡 审题与思路启发」';
+      spSeg.classList.add('hidden');
+      imgZone.classList.add('hidden');
+      if (myPtsBox) myPtsBox.classList.add('hidden');
+      $('questionInput').placeholder = '在这里粘贴 Task 2 大作文题目（如：Some people think governments should spend money on railways rather than roads...）';
+    }
+
+    renderT1ImagePreview(d.imageDataUrl);
+    updateWordAndParaStats(false);
+
+    if (d.ideasResult) {
+      renderIdeasOutput(d.ideasResult);
+    } else {
+      $('ideasEmptyState').classList.remove('hidden');
+      $('ideasResultContainer').classList.add('hidden');
+    }
+
+    if (d.reviewResult) {
+      renderReviewOutput(d.reviewResult);
+    } else {
+      $('reviewEmptyState').classList.remove('hidden');
+      $('reviewResultContainer').classList.add('hidden');
+    }
+
+    updateUntangleLoom();
+  }
+
+  function updateWordAndParaStats(fromTyping) {
+    const d = getActiveDraft();
+    const words = countEnglishWords(d.draft);
+    const paras = countParagraphs(d.draft);
+    const target = d.taskType === 't1' ? 150 : (d.taskType === 't2' ? 250 : 120);
+    const reached = words >= target;
+
+    const pill = $('wordCountPill');
+    pill.textContent = d.taskType === 'speaking' ? `${words} 词` : `${words} / ${target} 词`;
+    pill.classList.toggle('reached', reached);
+
+    const ring = $('wordRingCircle');
+    if (ring) {
+      const ratio = Math.min(words / target, 1);
+      const offset = 59.69 * (1 - ratio);
+      ring.style.strokeDashoffset = offset.toFixed(2);
+      ring.classList.toggle('reached', reached);
+    }
+
+    $('paraCountText').textContent = `${paras} 段落`;
+    updateUntangleLoom();
+
+    if (fromTyping) {
+      const milestone = Math.floor(words / 15);
+      if (milestone !== ui.lastWordMilestone && words > 0) {
+        ui.lastWordMilestone = milestone;
+        pulseDoodleBump();
+      }
+      if (reached && !ui.reachedCelebratedForDraft[d.id]) {
+        ui.reachedCelebratedForDraft[d.id] = true;
+        setDoodleState('celebrate', '🎉 词数达标！写完可以点右侧考官精修啦');
+        if (fx.spawnCelebrationBurst) fx.spawnCelebrationBurst(46, 30);
+        setTimeout(() => restoreModeDoodle(), 2800);
+      }
+    }
+  }
+
+  function switchRightPanel(viewName) {
+    ui.rightView = viewName;
+    document.querySelectorAll('.cv-tab').forEach(t => {
+      t.classList.toggle('active', t.dataset.rview === viewName);
+    });
+    $('panelIdeas').classList.toggle('active', viewName === 'ideas');
+    $('panelReview').classList.toggle('active', viewName === 'review');
+  }
+
+  function renderT1ImagePreview(dataUrl) {
+    if (dataUrl) {
+      $('t1DropEmpty').classList.add('hidden');
+      $('t1PreviewWrap').classList.remove('hidden');
+      $('t1PreviewImg').src = dataUrl;
+    } else {
+      $('t1DropEmpty').classList.remove('hidden');
+      $('t1PreviewWrap').classList.add('hidden');
+      $('t1PreviewImg').src = '';
+    }
+  }
+
+  function handleImageFile(file) {
+    if (!file || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = function (ev) {
+      const img = new Image();
+      img.onload = function () {
+        const maxDim = 1280;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+          else { w = Math.round((w * maxDim) / h); h = maxDim; }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL('image/jpeg', 0.86);
+
+        const d = getActiveDraft();
+        d.imageDataUrl = compressed;
+        d.updatedAt = Date.now();
+        saveStore();
+        renderT1ImagePreview(compressed);
+        showToast('📈 Task 1 图表已挂载！');
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function insertIntoDraftEditor(snippet, addNewlines) {
+    const editor = $('draftEditor');
+    const val = editor.value;
+    const pos = typeof ui.lastCursorPos === 'number' ? ui.lastCursorPos : val.length;
+    const prefix = addNewlines && pos > 0 && !val.slice(0, pos).endsWith('\n') ? '\n\n' : '';
+    const updated = val.slice(0, pos) + prefix + snippet + val.slice(pos);
+    editor.value = updated;
+
+    const d = getActiveDraft();
+    d.draft = updated;
+    d.updatedAt = Date.now();
+    saveStore();
+    updateWordAndParaStats(false);
+    editor.focus();
+    const nextCursor = pos + prefix.length + snippet.length;
+    editor.setSelectionRange(nextCursor, nextCursor);
+    ui.lastCursorPos = nextCursor;
+  }
+
+  function renderIdeasOutput(data) {
+    $('ideasEmptyState').classList.add('hidden');
+    const box = $('ideasResultContainer');
+    box.classList.remove('hidden');
+
+    let html = '';
+    if (data.question_type) {
+      html += `<div class="res-section"><div class="res-sec-title"><span>📌 题型判定</span></div><div style="font-weight:700; color:var(--teal); font-size:13.5px;">${esc(data.question_type)}</div></div>`;
+    }
+    if (data.trap_alert) {
+      html += `<div class="alert-box"><strong>⚠️ 审题防坑提醒：</strong>${esc(data.trap_alert)}</div>`;
+    }
+    if (data.tense_and_subjects) {
+      html += `<div class="res-section"><div class="res-sec-title"><span>🕒 时态与主语同义轮换</span></div><div class="idea-card"><div class="idea-chain">${esc(data.tense_and_subjects)}</div></div></div>`;
+    }
+    if (Array.isArray(data.overview_points) && data.overview_points.length) {
+      html += `<div class="res-section"><div class="res-sec-title"><span>🔭 Overview 总述段核心特征（不堆具体数字）</span></div>${data.overview_points.map((pt, i) => `<div class="idea-card"><span class="idea-stance">宏观特征 ${i + 1}</span><div class="idea-chain">${esc(pt)}</div></div>`).join('')}</div>`;
+    }
+    if (Array.isArray(data.paragraph_plan) && data.paragraph_plan.length) {
+      html += `<div class="res-section"><div class="res-sec-title"><span>📐 正文分组与关键点核对</span></div>${data.paragraph_plan.map((p, idx) => {
+        const scaf = String(p.scaffold_en || '').trim();
+        const canInsert = scaf && scaf !== '自己写' && !scaf.startsWith('骨架');
+        return `<div class="idea-card"><span class="idea-stance">${esc(p.section || ('段落 ' + (idx + 1)))}</span><div class="idea-chain" style="white-space:pre-line;">${esc(p.focus || '')}</div>${scaf ? `<div class="scaffold-subbox"><strong>建议骨架：</strong>${esc(scaf)}${canInsert ? `<button type="button" class="btn xs ghost" data-insert-text="${esc(scaf)}" style="margin-left:6px;">↙ 插入正文</button>` : ''}</div>` : ''}</div>`;
+      }).join('')}</div>`;
+    }
+    if (data.outline_skeleton && String(data.outline_skeleton).trim()) {
+      const skText = String(data.outline_skeleton).trim();
+      html += `<div class="res-section"><div class="res-sec-title"><span>🗺️ 全文结构</span>${skText !== '自己写' ? `<button type="button" class="btn xs outline" data-insert-block="${esc(skText)}">↙ 贴入左侧当提纲参照</button>` : ''}</div><div class="idea-card" style="white-space:pre-line; font-size:12.5px;">${esc(skText)}</div></div>`;
+    }
+    const argsList = data.arguments || data.angles || [];
+    if (Array.isArray(argsList) && argsList.length) {
+      html += `<div class="res-section"><div class="res-sec-title"><span>💡 分论点与因果展开逻辑链（防没话写）</span></div>${argsList.map(arg => `<div class="idea-card"><span class="idea-stance">${esc(arg.stance || '切入角度')}</span><div class="idea-claim">${esc(arg.claim || '')}</div><div class="idea-chain"><strong>逻辑链：</strong>${esc(arg.reasoning || '')}</div><div class="idea-chain"><strong>具象例子：</strong>${esc(arg.example || '')}</div></div>`).join('')}</div>`;
+    }
+    if (Array.isArray(data.discourse_markers) && data.discourse_markers.length) {
+      html += `<div class="res-section"><div class="res-sec-title"><span>🎙️ 自然口语连接词（去背诵感）</span></div><div class="idea-card">${data.discourse_markers.map(m => `<div class="idea-chain">• ${esc(m)}</div>`).join('')}</div></div>`;
+    }
+    if (Array.isArray(data.useful_chunks) && data.useful_chunks.length) {
+      html += renderChunkListHtml('✨ 本题高契合度地道词伙', data.useful_chunks);
+    }
+    box.innerHTML = html;
+  }
+
+  function extractClaudeErrorList(data) {
+    const summary = String(data?.overall_summary || '');
+    const markerIdx = summary.indexOf('交给 Claude 的错误清单');
+    if (markerIdx !== -1) {
+      return summary.slice(markerIdx).trim();
+    }
+    if (Array.isArray(data?.sentence_upgrades) && data.sentence_upgrades.length) {
+      const lines = data.sentence_upgrades.map(u => `${u.reason || ''}｜${u.original || ''} → ${u.upgraded || ''}`);
+      return '交给 Claude 的错误清单\n' + lines.join('\n');
+    }
+    return summary.trim();
+  }
+
+  function renderReviewOutput(data) {
+    $('reviewEmptyState').classList.add('hidden');
+    const box = $('reviewResultContainer');
+    box.classList.remove('hidden');
+
+    const activeDraft = getActiveDraft();
+    const isSpeaking = activeDraft.taskType === 'speaking';
+    const polishedText = String(data.polished_full || '').trim();
+
+    let html = `
+      <div class="overall-banner">
+        <div class="band-circle">
+          <span class="b-lbl">BAND</span>
+          <span class="b-num">${esc((data.overall_band || '-').toString().split(' ')[0])}</span>
+        </div>
+        <div style="flex:1; min-width:0;">
+          <div style="font-weight:800; font-size:14px; margin-bottom:4px; color:var(--ink);">预估表现：${esc(data.overall_band || '')}</div>
+          <div class="overall-summary">${esc(data.overall_summary || '')}</div>
+        </div>
+      </div>
+    `;
+    if (Array.isArray(data.criteria) && data.criteria.length) {
+      html += `<div class="res-section"><div class="res-sec-title"><span>📊 考官四维分项诊断</span></div><div class="criteria-grid-2">${data.criteria.map(c => `<div class="crit-card"><div class="crit-head"><span class="crit-name">${esc(c.label || c.code)}</span><span class="crit-score">${esc(c.band || '-')}</span></div><div class="crit-text">${esc(c.diagnosis || '')}</div></div>`).join('')}</div></div>`;
+    }
+    if (Array.isArray(data.sentence_upgrades) && data.sentence_upgrades.length) {
+      html += `<div class="res-section"><div class="res-sec-title"><span>🔍 逐句改错对比（只改错 · 旁注同水平地道参考）</span></div>${data.sentence_upgrades.map((item, idx) => {
+        const natNote = String(item.natural_note || '').trim();
+        return `<div class="diff-card"><div class="diff-orig"><strong>原句：</strong>${esc(item.original || '')}</div><div class="diff-upg"><strong>改正：</strong>${esc(item.upgraded || '')}</div><div class="diff-why"><span>💡 ${esc(item.reason || '')}</span><button type="button" class="btn xs outline" data-replace-idx="${idx}">替换正文原句</button></div>${natNote ? `<div class="natural-sidenote-box" style="margin-top:7px;"><span class="ns-badge">💬 同水平地道旁注</span><span>${esc(natNote)}</span></div>` : ''}</div>`;
+      }).join('')}</div>`;
+    }
+    if (polishedText) {
+      const summaryLabel = isSpeaking
+        ? '🗂️ 口语四步关键词卡（盖住草稿自己讲）'
+        : '📄 展开查看参考文本';
+      html += `<div class="res-section"><details class="polished-details-box" ${isSpeaking ? 'open' : ''}><summary style="cursor:pointer; font-weight:700; font-size:13px; color:var(--ink);">${summaryLabel}</summary><div class="polished-details-body">${esc(polishedText)}</div></details></div>`;
+    }
+    if (Array.isArray(data.extracted_chunks) && data.extracted_chunks.length) {
+      html += renderChunkListHtml('🗂️ 原句修正与骨架提取（如需积累请收进看板语块库）', data.extracted_chunks);
+    }
+
+    html += `
+      <div class="claude-copy-bar">
+        <span class="muted-hint">Claude 有额度时发给它核对记看板：</span>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="button" class="btn sm teal" data-copy-claude="errors">📋 复制错误清单</button>
+          <button type="button" class="btn sm outline" data-copy-claude="both">📋 复制「原文 + 错误清单」</button>
+        </div>
+      </div>
+    `;
+    box.innerHTML = html;
+  }
+
+  function renderChunkListHtml(heading, chunks, customSource) {
+    return `
+      <div class="res-section">
+        <div class="res-sec-title">
+          <span>${esc(heading)}</span>
+        </div>
+        ${chunks.map(ck => `
+          <div class="extracted-chunk-row">
+            <div>
+              <div><span class="ec-term">${esc(ck.term || '')}</span><span class="ec-zh">${esc(ck.zh || '')}</span></div>
+              ${ck.note ? `<div class="ec-sub">💡 ${esc(ck.note)}</div>` : ''}
+              ${ck.example ? `<div class="ec-sub" style="color:var(--ink-muted);">例：${esc(ck.example)}</div>` : ''}
+            </div>
+            <div style="display:flex; gap:5px; flex-shrink:0;">
+              ${!customSource ? `<button type="button" class="btn xs ghost" data-insert-text="${esc(ck.term || '')}">↙ 插入</button>` : ''}
+              <button type="button" class="btn xs outline" data-copy-chunk="${esc((ck.term || '') + (ck.zh ? ' — ' + ck.zh : ''))}">📋 复制</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  /* ================= 7B. IELTS Personal Corpus & Sentence Drill Studio ================= */
+  function ensureCorpusProgress(id, defaultStatus) {
+    if (!store.corpusProgress || typeof store.corpusProgress !== 'object') {
+      store.corpusProgress = {};
+    }
+    if (!store.corpusProgress[id]) {
+      store.corpusProgress[id] = {
+        status: defaultStatus === 'mastered' ? 'mastered' : 'todo',
+        draftSentence: '',
+        attempts: [],
+        aiHints: []
+      };
+    }
+    return store.corpusProgress[id];
+  }
+
+  function getAllCorpusItems() {
+    const masterList = (window.StudioCorpus && Array.isArray(window.StudioCorpus.MASTER_CORPUS))
+      ? window.StudioCorpus.MASTER_CORPUS
+      : [];
+    const customList = Array.isArray(store.customCorpus) ? store.customCorpus : [];
+    const combined = [...customList, ...masterList];
+
+    return combined.map(raw => {
+      const prog = store.corpusProgress && store.corpusProgress[raw.id];
+      const status = prog?.status || (raw.defaultStatus === 'mastered' ? 'mastered' : 'todo');
+      const attempts = Array.isArray(prog?.attempts) ? prog.attempts : [];
+      const draftSentence = typeof prog?.draftSentence === 'string' ? prog.draftSentence : '';
+      const aiHints = Array.isArray(prog?.aiHints) ? prog.aiHints : [];
+      const baseHints = Array.isArray(raw.topicHints) ? raw.topicHints : [];
+      return {
+        id: raw.id,
+        isCustom: Boolean(raw.isCustom),
+        register: raw.register === 'speaking' ? 'speaking' : 'writing',
+        alsoSpoken: Boolean(raw.alsoSpoken),
+        term: raw.term || '',
+        zh: raw.zh || '',
+        example: raw.example || '',
+        origin: raw.origin || '',
+        status,
+        draftSentence,
+        attempts,
+        allHints: [...baseHints, ...aiHints]
+      };
+    });
+  }
+
+  function getCorpusRegisterBadgeHtml(item) {
+    if (item.register === 'speaking') {
+      return `<span class="reg-tag reg-speaking">🗣️ 口语化</span>`;
+    }
+    if (item.alsoSpoken) {
+      return `<span class="reg-tag reg-both">✒️ 写作（口语也能用）</span>`;
+    }
+    return `<span class="reg-tag reg-writing">✒️ 写作书面</span>`;
+  }
+
+  function updateCorpusBadges() {
+    const all = getAllCorpusItems();
+    const todoCount = all.filter(it => it.status === 'todo').length;
+    const masteredCount = all.length - todoCount;
+
+    const badge = $('corpusTodoBadge');
+    if (badge) badge.textContent = String(todoCount);
+
+    const summary = $('corpusProgressSummary');
+    if (summary) summary.textContent = `能造句 ${masteredCount} / ${all.length}（待造句 ${todoCount}）`;
+
+    // Update counts on filter tabs
+    const regTabs = $('corpusRegisterTabs');
+    if (regTabs) {
+      const nAll = all.length;
+      const nWriting = all.filter(it => it.register === 'writing').length;
+      const nBoth = all.filter(it => it.register === 'writing' && it.alsoSpoken).length;
+      const nSpeaking = all.filter(it => it.register === 'speaking').length;
+      const lblMap = {
+        all: `全部 (${nAll})`,
+        writing: `✒️ 写作 (${nWriting})`,
+        both: `🔁 口语也能用 (${nBoth})`,
+        speaking: `🗣️ 纯口语 (${nSpeaking})`
+      };
+      regTabs.querySelectorAll('[data-creg]').forEach(btn => {
+        const k = btn.dataset.creg;
+        if (lblMap[k]) btn.textContent = lblMap[k];
+      });
+    }
+  }
+
+  function getFilteredCorpusItems() {
+    const q = (ui.corpusSearch || '').trim().toLowerCase();
+    return getAllCorpusItems().filter(it => {
+      if (ui.corpusRegFilter === 'writing' && it.register !== 'writing') return false;
+      if (ui.corpusRegFilter === 'both' && !(it.register === 'writing' && it.alsoSpoken)) return false;
+      if (ui.corpusRegFilter === 'speaking' && it.register !== 'speaking') return false;
+
+      if (ui.corpusStatusFilter === 'todo' && it.status !== 'todo') return false;
+      if (ui.corpusStatusFilter === 'mastered' && it.status !== 'mastered') return false;
+
+      if (q) {
+        const hay = `${it.term} ${it.zh} ${it.origin} ${it.example}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function syncIeltsSubView() {
+    const sub = store.ieltsSubView || 'writing';
+    const isWriting = sub === 'writing';
+    const isCorpus = sub === 'corpus';
+    const isErrLog = sub === 'errlog';
+    const d = getActiveDraft();
+
+    document.querySelectorAll('.task-btn').forEach(b => {
+      if (isCorpus) {
+        b.classList.toggle('active', b.dataset.task === 'corpus');
+      } else if (isErrLog) {
+        b.classList.toggle('active', b.dataset.task === 'errlog');
+      } else {
+        b.classList.toggle('active', b.dataset.task === d.taskType);
+      }
+    });
+
+    if ($('ieltsWritingStudio')) $('ieltsWritingStudio').classList.toggle('hidden', !isWriting);
+    if ($('ieltsDraftSubbarRight')) $('ieltsDraftSubbarRight').classList.toggle('hidden', !isWriting);
+    if ($('untangleLoomCard')) $('untangleLoomCard').classList.toggle('hidden', !isWriting);
+
+    if ($('ieltsCorpusStudio')) $('ieltsCorpusStudio').classList.toggle('hidden', !isCorpus);
+    if ($('ieltsCorpusSubbarRight')) $('ieltsCorpusSubbarRight').classList.toggle('hidden', !isCorpus);
+
+    if ($('ieltsErrLogStudio')) $('ieltsErrLogStudio').classList.toggle('hidden', !isErrLog);
+    if ($('ieltsErrLogSubbarRight')) $('ieltsErrLogSubbarRight').classList.toggle('hidden', !isErrLog);
+
+    updateCorpusBadges();
+    updateErrorLogBadge();
+    if (isCorpus) {
+      renderCorpusStudio(false);
+    } else if (isErrLog) {
+      renderErrorLogStudio();
+    }
+  }
+
+  function renderCorpusStudio(preserveRightState) {
+    updateCorpusBadges();
+    const filtered = getFilteredCorpusItems();
+    const all = getAllCorpusItems();
+
+    if (!ui.activeCorpusId || !all.some(x => x.id === ui.activeCorpusId)) {
+      const firstTodo = filtered.find(x => x.status === 'todo') || filtered[0] || all[0];
+      if (firstTodo) {
+        ui.activeCorpusId = firstTodo.id;
+        preserveRightState = false;
+      }
+    }
+
+    renderCorpusList(filtered);
+    renderCorpusFocusPanel(preserveRightState);
+  }
+
+  function renderCorpusList(filtered) {
+    const box = $('corpusItemsList');
+    if (!box) return;
+    box.classList.toggle('mask-en', Boolean(ui.corpusMaskTerm));
+
+    if (!filtered.length) {
+      box.innerHTML = `<div class="empty-state" style="padding:28px 14px;"><p>当前筛选条件下没有匹配的语块。</p></div>`;
+      return;
+    }
+
+    box.innerHTML = filtered.map(it => {
+      const activeCls = it.id === ui.activeCorpusId ? 'active' : '';
+      const statusCls = it.status === 'mastered' ? 'is-mastered' : 'is-todo';
+      const statusTxt = it.status === 'mastered' ? '✅ 能造句' : '⏳ 待造句';
+      const alsoSpokenText = (it.register === 'writing' && it.alsoSpoken)
+        ? `<span style="font-size:12px; color:var(--amber-ink); font-weight:600;">（口语也能用）</span>`
+        : '';
+      const attemptInfo = it.attempts.length ? ` · 已练 ${it.attempts.length} 句` : '';
+
+      return `
+        <div class="corpus-item-row ${activeCls}" data-select-corpus="${esc(it.id)}" role="option" aria-selected="${it.id === ui.activeCorpusId}">
+          <div class="corpus-item-main">
+            <div class="corpus-item-term-line">
+              <span class="corpus-item-term">${esc(it.term)}</span>
+              ${alsoSpokenText}
+            </div>
+            ${it.zh ? `<div class="corpus-item-zh">${esc(it.zh)}</div>` : ''}
+            <div class="corpus-item-meta">
+              ${getCorpusRegisterBadgeHtml(it)}
+              ${it.origin ? `<span>📌 ${esc(it.origin)}</span>` : ''}
+              ${attemptInfo ? `<span>${esc(attemptInfo)}</span>` : ''}
+            </div>
+          </div>
+          <button type="button" class="mini-status-pill ${statusCls}" data-toggle-corpus-status="${esc(it.id)}" title="点击切换「待造句 / 能造句」">${statusTxt}</button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function selectCorpusItem(id, autoFocusInput) {
+    if (!id) return;
+    const switched = ui.activeCorpusId !== id;
+    ui.activeCorpusId = id;
+    if (switched) {
+      ui.peekExample = false;
+      ui.showHints = false;
+      ui.showHistory = false;
+    }
+    renderCorpusStudio(true);
+    if (window.innerWidth <= 760 && $('corpusFocusHead')) {
+      $('corpusFocusHead').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    if (autoFocusInput && $('corpusSentenceInput') && window.innerWidth > 760) {
+      $('corpusSentenceInput').focus();
+    }
+  }
+
+  function renderCorpusFocusPanel(preserveRightState) {
+    const all = getAllCorpusItems();
+    const item = all.find(x => x.id === ui.activeCorpusId);
+    if (!item) return;
+
+    if (!preserveRightState) {
+      ui.peekExample = false;
+      ui.showHints = false;
+      ui.showHistory = false;
+    }
+
+    $('corpusFocusBadges').innerHTML = `
+      ${getCorpusRegisterBadgeHtml(item)}
+      ${item.origin ? `<span class="origin-pill">📖 出处：${esc(item.origin)}</span>` : ''}
+    `;
+
+    const stBtn = $('btnToggleCorpusStatus');
+    const isMastered = item.status === 'mastered';
+    stBtn.classList.toggle('is-mastered', isMastered);
+    stBtn.textContent = isMastered ? '✅ 状态：能造句（点击可改回待造句）' : '⏳ 状态：待造句（能盲造后点此改状态）';
+
+    const delBtn = $('btnDeleteCustomCorpus');
+    if (delBtn) delBtn.classList.toggle('hidden', !item.isCustom);
+
+    const termEl = $('corpusFocusTerm');
+    termEl.innerHTML = `${esc(item.term)}${(item.register === 'writing' && item.alsoSpoken) ? '<span class="also-spoken-inline">（口语也能用）</span>' : ''}`;
+    $('corpusFocusZh').textContent = item.zh || '试着不看例句，用上面的语块造一个完整准确的句子。';
+
+    const exEl = $('corpusFocusExample');
+    const peekBtn = $('btnPeekCorpusExample');
+    if (item.example) {
+      peekBtn.classList.remove('hidden');
+      exEl.textContent = item.example;
+      exEl.classList.toggle('hidden', !ui.peekExample);
+      peekBtn.textContent = ui.peekExample ? '🙈 收起原库例句' : '👁️ 偷看原库例句';
+    } else {
+      peekBtn.classList.add('hidden');
+      exEl.classList.add('hidden');
+    }
+
+    // Hints
+    const hintsBox = $('corpusHintsList');
+    const toggleHintsBtn = $('btnToggleCorpusHints');
+    hintsBox.classList.toggle('hidden', !ui.showHints);
+    toggleHintsBtn.textContent = ui.showHints
+      ? '🔼 收起话题造句提醒'
+      : '💡 没造句思路？给我写作/口语话题提醒';
+
+    if (item.allHints.length) {
+      hintsBox.innerHTML = item.allHints.map(h => `<div class="corpus-hint-item">${esc(h)}</div>`).join('');
+    } else {
+      hintsBox.innerHTML = `<div class="corpus-hint-item">点击右上角「✨ 让 AI 换几个新话题」即可按雅思写作/口语高频考题生成造句思路提醒。</div>`;
+    }
+
+    // Input draft sentence
+    const inp = $('corpusSentenceInput');
+    if (inp && document.activeElement !== inp) {
+      inp.value = item.draftSentence || '';
+    }
+
+    // Grade result for this chunk
+    const latestGrade = ui.latestCorpusGradeById[item.id];
+    renderCorpusGradeCard(item, latestGrade);
+
+    // Past history
+    const histTitle = $('corpusHistoryTitle');
+    const histChevron = $('corpusHistoryChevron');
+    const histList = $('corpusHistoryList');
+    if (histTitle) histTitle.textContent = `📜 我之前造过的句子 (${item.attempts.length})`;
+    if (histChevron) histChevron.textContent = ui.showHistory ? '收起 ▴' : '展开 ▾';
+    if (histList) {
+      histList.classList.toggle('hidden', !ui.showHistory);
+      if (!item.attempts.length) {
+        histList.innerHTML = `<div class="muted-hint" style="padding:4px 2px;">还没有历史判分记录，在上方造第一句试试吧。</div>`;
+      } else {
+        histList.innerHTML = item.attempts.map(att => {
+          const tag = att.verdict === 'pass' ? '✅ 通过' : (att.verdict === 'minor_error' ? '⚠️ 有小语法错' : '❌ 语块需修正');
+          const changed = att.corrected && att.corrected.trim() && att.corrected.trim() !== (att.sentence || '').trim();
+          return `
+            <div class="history-attempt-card">
+              <div class="history-attempt-top">
+                <strong>${tag}</strong>
+                <span>${esc(att.date || '')}</span>
+              </div>
+              <div style="color:var(--ink); white-space:pre-line;"><strong>我写：</strong>${esc(att.sentence || '')}</div>
+              ${changed ? `<div style="color:var(--upgrade-ink); margin-top:3px; white-space:pre-line;"><strong>改错：</strong>${esc(att.corrected)}</div>` : ''}
+              ${att.feedback ? `<div style="color:var(--ink-secondary); margin-top:3px; white-space:pre-line;">${esc(att.feedback)}</div>` : ''}
+              ${att.natural_note ? `<div class="natural-sidenote-box" style="margin-top:5px; white-space:pre-line;"><span class="ns-badge">💬 同水平地道旁注</span><span>${esc(att.natural_note)}</span></div>` : ''}
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  function renderCorpusGradeCard(item, grade) {
+    const box = $('corpusGradeResult');
+    if (!box) return;
+    if (!grade) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    box.classList.remove('hidden');
+
+    const verdict = grade.verdict || 'minor_error';
+    const bannerCls = verdict === 'pass' ? 'v-pass' : (verdict === 'wrong_usage' ? 'v-wrong' : 'v-minor');
+    const bannerIcon = verdict === 'pass' ? '✅' : (verdict === 'wrong_usage' ? '❌' : '⚠️');
+    const bannerLabel = grade.score_label || (
+      verdict === 'pass'
+        ? '通过（可标为「能造句」）'
+        : (verdict === 'wrong_usage' ? '语块用法需修正' : '语块用对，但句中有小语法错')
+    );
+
+    const origTrim = (grade._userSentence || '').trim();
+    const corrTrim = (grade.corrected || '').trim();
+    const hasDiff = corrTrim && corrTrim !== origTrim;
+
+    box.innerHTML = `
+      <div class="verdict-banner ${bannerCls}">
+        <span>${bannerIcon} ${esc(bannerLabel)}</span>
+        ${item.status !== 'mastered' ? `<button type="button" class="btn xs teal" data-mark-mastered-next="${esc(item.id)}">✅ 标为「能造句」并练下一个</button>` : `<button type="button" class="btn xs outline" data-jump-next-corpus="1">⏭️ 抽下一个</button>`}
+      </div>
+
+      ${grade.chunk_check ? `<div style="font-size:13px; font-weight:600; color:var(--ink);">🔎 语块核查：${esc(grade.chunk_check)}</div>` : ''}
+
+      <div class="grade-sentence-compare">
+        <div class="grade-orig-line"><strong>你的造句：</strong>${esc(origTrim)}</div>
+        ${hasDiff
+          ? `<div class="grade-corr-line"><strong>只改错后：</strong>${esc(corrTrim)}</div>`
+          : `<div class="grade-corr-line">✨ 原句零语法与搭配硬伤，一字无需改动！</div>`}
+      </div>
+
+      ${(grade.natural_note && String(grade.natural_note).trim()) ? `
+        <div class="natural-sidenote-box">
+          <span class="ns-badge">💬 同水平更地道旁注（非错 · 顺口参考）</span>
+          <span>${esc(String(grade.natural_note).trim())}</span>
+        </div>
+      ` : ''}
+
+      ${grade.feedback ? `<div class="grade-feedback-text">${esc(grade.feedback)}</div>` : ''}
+
+      ${grade.error_line_for_claude ? `
+        <div class="grade-claude-line">
+          <span>${esc(grade.error_line_for_claude)}</span>
+          <button type="button" class="btn xs ghost" data-copy-corpus-claude="${esc(grade.error_line_for_claude)}">📋 复制错误条</button>
+        </div>
+      ` : ''}
+
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding-top:4px; border-top:1px dashed var(--border);">
+        ${grade._autoLogged
+          ? `<span class="muted-hint">📒 已按今日日期自动记入「纠错复盘本」</span><button type="button" class="btn xs ghost" data-goto-errlog="1">查看复盘本 →</button>`
+          : `<span class="muted-hint">这条无语法错，未自动记入错题</span><button type="button" class="btn xs ghost" data-save-pass-errlog="${esc(item.id)}">📒 也收进复盘本</button>`}
+      </div>
+    `;
+  }
+
+  function toggleCorpusItemStatus(id, forceStatus) {
+    const all = getAllCorpusItems();
+    const target = all.find(x => x.id === id);
+    if (!target) return;
+    const prog = ensureCorpusProgress(id, target.status);
+    const next = forceStatus || (prog.status === 'mastered' ? 'todo' : 'mastered');
+    prog.status = next;
+    prog.updatedAt = Date.now();
+    saveStore();
+    renderCorpusStudio(true);
+    if (next === 'mastered') {
+      pulseDoodleBump();
+      showToast(`✅ 已标为「能造句」：${target.term}`);
+    } else {
+      showToast(`⏳ 已改回「待造句」：${target.term}`);
+    }
+  }
+
+  function pickNextCorpusItem(poolMode) {
+    const all = getAllCorpusItems();
+    if (!all.length) return;
+    let pool = [];
+    if (poolMode === 'mastered') {
+      pool = all.filter(x => x.status === 'mastered' && x.id !== ui.activeCorpusId);
+      if (!pool.length) pool = all.filter(x => x.status === 'mastered');
+      if (!pool.length) {
+        showToast('目前还没有标为「能造句」的条目，先从「待造句」开始练吧！');
+        return;
+      }
+      // Reset status filter if it was hiding mastered
+      if (ui.corpusStatusFilter === 'todo') {
+        ui.corpusStatusFilter = 'all';
+        $('corpusStatusTabs')?.querySelectorAll('.f-pill').forEach(b => b.classList.toggle('active', b.dataset.cst === 'all'));
+      }
+    } else {
+      const filteredTodos = getFilteredCorpusItems().filter(x => x.status === 'todo' && x.id !== ui.activeCorpusId);
+      pool = filteredTodos.length ? filteredTodos : all.filter(x => x.status === 'todo' && x.id !== ui.activeCorpusId);
+      if (!pool.length) pool = all.filter(x => x.status === 'todo');
+      if (!pool.length) {
+        showToast('🎉 太棒了！所有语块都已标为「能造句」，已随机抽一个供你防遗忘复查');
+        pool = all.filter(x => x.id !== ui.activeCorpusId);
+      }
+    }
+    const chosen = pool[Math.floor(Math.random() * pool.length)] || all[0];
+    selectCorpusItem(chosen.id, true);
+    showToast(poolMode === 'mastered' ? `🔄 防忘抽查：试着盲造「${chosen.term}」` : `🎲 已抽取：${chosen.term}`);
+  }
+
+  function runCorpusSentenceGrade() {
+    const all = getAllCorpusItems();
+    const item = all.find(x => x.id === ui.activeCorpusId);
+    if (!item) return;
+
+    const sentence = ($('corpusSentenceInput').value || '').trim();
+    if (!sentence) {
+      showToast('请先写下你造的英文句子再提交判分');
+      $('corpusSentenceInput').focus();
+      return;
+    }
+
+    const d = getActiveDraft();
+    const promptText = Prompts.buildCorpusCheckPrompt({
+      term: item.term,
+      register: item.register,
+      alsoSpoken: item.alsoSpoken,
+      zh: item.zh,
+      example: item.example,
+      origin: item.origin,
+      sentence,
+      targetBand: d.targetBand || '6.0-6.5'
+    });
+
+    runAiWorkflow({
+      title: `语块造句判分 · ${item.term}`,
+      promptText,
+      imageDataUrl: '',
+      loadingEl: $('corpusLoadingBox'),
+      loadingTextEl: $('corpusLoadingText'),
+      loadingMsg: '正在按只改错规则核查语块用法与语法...',
+      onSuccess: parsed => {
+        const hasError = parsed.verdict !== 'pass' ||
+          (parsed.corrected && parsed.corrected.trim() && parsed.corrected.trim() !== sentence.trim());
+        const gradeObj = Object.assign({}, parsed, { _userSentence: sentence, _autoLogged: hasError });
+        ui.latestCorpusGradeById[item.id] = gradeObj;
+
+        const prog = ensureCorpusProgress(item.id, item.status);
+        prog.updatedAt = Date.now();
+        prog.attempts = Array.isArray(prog.attempts) ? prog.attempts : [];
+        prog.attempts.unshift({
+          sentence,
+          corrected: parsed.corrected || sentence,
+          verdict: parsed.verdict || 'minor_error',
+          score_label: parsed.score_label || '',
+          feedback: parsed.feedback || '',
+          natural_note: parsed.natural_note || '',
+          date: todayStr() + ' ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+        });
+        if (prog.attempts.length > 20) prog.attempts.length = 20;
+
+        if (hasError) {
+          recordErrorLogUnit({
+            date: todayStr(),
+            kind: 'corpus',
+            kindLabel: '语块造句',
+            topic: item.term,
+            context: item.origin || (item.register === 'speaking' ? '口语语块' : '写作语块'),
+            original: sentence,
+            corrected: parsed.corrected || sentence,
+            reason: parsed.feedback || parsed.error_line_for_claude || parsed.chunk_check || '',
+            naturalNote: parsed.natural_note || ''
+          });
+        }
+
+        saveStore();
+        updateErrorLogBadge();
+        renderCorpusStudio(true);
+        if (parsed.verdict === 'pass') {
+          pulseDoodleBump();
+          showToast('✅ 造句通过！可点「标为能造句」进入下一个');
+        } else {
+          showToast('📝 判分完成，请查看下方改错点');
+        }
+      }
+    });
+  }
+
+  function runCorpusAiHints() {
+    const all = getAllCorpusItems();
+    const item = all.find(x => x.id === ui.activeCorpusId);
+    if (!item) return;
+
+    const promptText = Prompts.buildCorpusHintPrompt({
+      term: item.term,
+      register: item.register,
+      alsoSpoken: item.alsoSpoken,
+      zh: item.zh,
+      example: item.example
+    });
+
+    runAiWorkflow({
+      title: `雅思话题造句思路提醒 · ${item.term}`,
+      promptText,
+      imageDataUrl: '',
+      loadingEl: $('corpusLoadingBox'),
+      loadingTextEl: $('corpusLoadingText'),
+      loadingMsg: '正在结合雅思写作与口语话题生成造句情境...',
+      onSuccess: parsed => {
+        const freshHints = Array.isArray(parsed.hints) ? parsed.hints.filter(Boolean) : [];
+        if (!freshHints.length) {
+          showToast('未解析到新的话题提醒');
+          return;
+        }
+        const prog = ensureCorpusProgress(item.id, item.status);
+        prog.updatedAt = Date.now();
+        prog.aiHints = freshHints;
+        ui.showHints = true;
+        saveStore();
+        renderCorpusFocusPanel(true);
+        showToast('💡 已为你更新 3 个雅思话题造句情境！');
+      }
+    });
+  }
+
+  /* ================= 7C. Dated Error & Knowledge-Point Copy Log ================= */
+  function extractErrorTopicFromReason(reasonStr, fallbackTopic) {
+    const s = String(reasonStr || '').trim();
+    // Match leading code + short name, e.g. "W7 时态与冠词：..." or "S5 时态：..."
+    const m = s.match(/^([WS]\d+\s*[^：:|｜\n]{1,14})/i);
+    if (m && m[1]) return m[1].trim();
+    return fallbackTopic || '语法与表达纠错';
+  }
+
+  function recordErrorLogUnit(opts) {
+    if (!Array.isArray(store.errorLog)) store.errorLog = [];
+    const date = (opts.date || todayStr()).slice(0, 10);
+    const kind = opts.kind || 'corpus';
+    const kindLabel = opts.kindLabel || '语块造句';
+    const topic = String(opts.topic || '').trim();
+    if (!topic) return;
+    const context = String(opts.context || '').trim();
+    const original = String(opts.original || '').trim();
+    const corrected = String(opts.corrected || '').trim();
+    const reason = String(opts.reason || '').trim();
+    const naturalNote = String(opts.naturalNote || '').trim();
+    if (!original && !reason) return;
+
+    const unitKey = `${date}::${kind}::${topic.toLowerCase()}`;
+    let existing = store.errorLog.find(u => u.key === unitKey);
+    const rec = { original, corrected, reason, naturalNote };
+
+    if (existing) {
+      existing.records = Array.isArray(existing.records) ? existing.records : [];
+      const dupIdx = existing.records.findIndex(r => r.original === original && r.corrected === corrected);
+      if (dupIdx !== -1) {
+        existing.records[dupIdx] = rec;
+      } else {
+        existing.records.push(rec);
+      }
+      if (context && !existing.context) existing.context = context;
+      existing.updatedAt = Date.now();
+    } else {
+      store.errorLog.unshift({
+        id: uid('err'),
+        key: unitKey,
+        date,
+        kind,
+        kindLabel,
+        topic,
+        context,
+        records: [rec],
+        updatedAt: Date.now()
+      });
+    }
+  }
+
+  function recordReviewErrorsToLog(draftObj, reviewData) {
+    if (!reviewData || !Array.isArray(reviewData.sentence_upgrades) || !reviewData.sentence_upgrades.length) return;
+    const kind = draftObj.taskType || 't2';
+    const kindLabelMap = { t1: 'Task 1 小作文', t2: 'Task 2 大作文', speaking: '口语练习' };
+    const kindLabel = kindLabelMap[kind] || '写作练习';
+    const qShort = String(draftObj.question || '').replace(/\s+/g, ' ').trim().slice(0, 26);
+
+    reviewData.sentence_upgrades.forEach(u => {
+      if (!u || (!u.original && !u.upgraded)) return;
+      const topic = extractErrorTopicFromReason(u.reason, `${kindLabel}句子纠错`);
+      recordErrorLogUnit({
+        date: todayStr(),
+        kind,
+        kindLabel,
+        topic,
+        context: qShort,
+        original: u.original || '',
+        corrected: u.upgraded || '',
+        reason: u.reason || '',
+        naturalNote: u.natural_note || ''
+      });
+    });
+  }
+
+  function backfillExistingErrorsToLog() {
+    if (!Array.isArray(store.errorLog)) store.errorLog = [];
+    if (store._errLogBackfilled) return;
+    store._errLogBackfilled = true;
+
+    // Backfill any past corpus attempts with errors
+    const allCorpus = getAllCorpusItems();
+    allCorpus.forEach(item => {
+      (item.attempts || []).forEach(att => {
+        const orig = (att.sentence || '').trim();
+        const corr = (att.corrected || '').trim();
+        if (att.verdict !== 'pass' || (corr && corr !== orig)) {
+          const dt = String(att.date || todayStr()).slice(0, 10);
+          recordErrorLogUnit({
+            date: dt,
+            kind: 'corpus',
+            kindLabel: '语块造句',
+            topic: item.term,
+            context: item.origin || '',
+            original: orig,
+            corrected: corr || orig,
+            reason: att.feedback || '',
+            naturalNote: att.natural_note || ''
+          });
+        }
+      });
+    });
+    saveStore();
+  }
+
+  function formatErrorLogUnitText(unit) {
+    const ctxPart = unit.context ? `（${unit.context}）` : '';
+    const lines = [`【${unit.date} · ${unit.kindLabel || '纠错复盘'}】${unit.topic}${ctxPart}`];
+    const recs = Array.isArray(unit.records) ? unit.records : [];
+    recs.forEach((r, idx) => {
+      const prefix = recs.length > 1 ? `(${idx + 1}) ` : '';
+      if (r.original) lines.push(`${prefix}原句：${r.original}`);
+      if (r.corrected && r.corrected !== r.original) {
+        lines.push(`${prefix}改错：${r.corrected}`);
+      }
+      if (r.reason) lines.push(`${prefix}错因：${r.reason}`);
+      if (r.naturalNote) lines.push(`${prefix}同级地道旁注：${r.naturalNote}`);
+    });
+    return lines.join('\n');
+  }
+
+  function updateErrorLogBadge() {
+    const list = Array.isArray(store.errorLog) ? store.errorLog : [];
+    const badge = $('errorLogCountBadge');
+    if (badge) badge.textContent = String(list.length);
+  }
+
+  function getFilteredErrorLogUnits() {
+    const list = Array.isArray(store.errorLog) ? store.errorLog : [];
+    const q = (ui.errLogSearch || '').trim().toLowerCase();
+    return list.filter(u => {
+      if (ui.errLogDateFilter && ui.errLogDateFilter !== 'all' && u.date !== ui.errLogDateFilter) return false;
+      if (ui.errLogKindFilter === 'corpus' && u.kind !== 'corpus') return false;
+      if (ui.errLogKindFilter === 'writing' && u.kind === 'corpus') return false;
+      if (q) {
+        const text = formatErrorLogUnitText(u).toLowerCase();
+        if (!text.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderErrorLogStudio() {
+    updateErrorLogBadge();
+    const all = Array.isArray(store.errorLog) ? store.errorLog : [];
+    const dateSel = $('errLogDateSelect');
+    if (dateSel) {
+      const today = todayStr();
+      const dates = Array.from(new Set(all.map(u => u.date).filter(Boolean))).sort().reverse();
+      if (!dates.includes(today)) dates.unshift(today);
+      const prev = ui.errLogDateFilter || 'all';
+      dateSel.innerHTML = `<option value="all" ${prev === 'all' ? 'selected' : ''}>📅 全部日期 (${all.length})</option>` +
+        dates.map(dt => {
+          const cnt = all.filter(u => u.date === dt).length;
+          const lbl = dt === today ? `📅 今天 · ${dt} (${cnt})` : `📅 ${dt} (${cnt})`;
+          return `<option value="${esc(dt)}" ${prev === dt ? 'selected' : ''}>${esc(lbl)}</option>`;
+        }).join('');
+      if (prev !== 'all' && !dates.includes(prev)) {
+        ui.errLogDateFilter = 'all';
+        dateSel.value = 'all';
+      }
+    }
+
+    const filtered = getFilteredErrorLogUnits();
+    const box = $('errLogCardsList');
+    if (!box) return;
+
+    if (!filtered.length) {
+      box.innerHTML = `
+        <div class="empty-state" style="padding:34px 16px;">
+          <div class="empty-emblem">📒</div>
+          <h3>当前还没有纠错记录</h3>
+          <p>在「🧩 语块库 &amp; 造句判分」或「考官四维精修」里练习出现的错句，都会自动带上日期按语块/知识点整理到这里，方便你随时一键复制去复盘打卡。</p>
+        </div>
+      `;
+      return;
+    }
+
+    box.innerHTML = filtered.map(u => {
+      const copyBlock = formatErrorLogUnitText(u);
+      const isCorpus = u.kind === 'corpus';
+      const kindBadge = isCorpus
+        ? `<span class="reg-tag reg-both">🧩 ${esc(u.kindLabel || '语块造句')}</span>`
+        : `<span class="reg-tag reg-writing">✒️ ${esc(u.kindLabel || '写作/口语')}</span>`;
+
+      return `
+        <div class="errlog-unit-card">
+          <div class="errlog-unit-head">
+            <div class="errlog-unit-meta">
+              <span class="errlog-date-tag">${esc(u.date)}</span>
+              ${kindBadge}
+              <span class="errlog-topic-title">${esc(u.topic)}</span>
+              ${u.context ? `<span class="muted-hint">· ${esc(u.context)}</span>` : ''}
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <button type="button" class="btn sm teal" data-copy-errunit="${esc(u.id)}">📋 一键复制这条</button>
+              <button type="button" class="btn xs ghost danger-text" data-del-errunit="${esc(u.id)}" title="删除这条记录">✕</button>
+            </div>
+          </div>
+          <pre class="errlog-copy-preview">${esc(copyBlock)}</pre>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function addCardToVault(cardObj, silent) {
+    const termNorm = String(cardObj.term || '').trim();
+    if (!termNorm) return false;
+    const existing = store.cards.find(c => c.term.toLowerCase() === termNorm.toLowerCase());
+    if (existing) {
+      if (!silent) showToast(`「${termNorm}」已在沉淀库中`);
+      return false;
+    }
+    store.cards.unshift({
+      id: uid('card'),
+      source: cardObj.source || 'ielts-writing',
+      tag: cardObj.tag || '',
+      term: termNorm,
+      zh: cardObj.zh || '',
+      note: cardObj.note || '',
+      example: cardObj.example || '',
+      fr: cardObj.fr || '',
+      mySentence: cardObj.mySentence || '',
+      starred: Boolean(cardObj.starred),
+      createdAt: todayStr()
+    });
+    saveStore();
+    updateVaultBadge();
+    pulseDoodleBump();
+    if (!silent) showToast(`✅ 已收进沉淀自测库：${termNorm}`);
+    return true;
+  }
+
+  function updateVaultBadge() {
+    const badge = $('navVaultCount');
+    if (badge) badge.textContent = String(store.cards.length);
+  }
+
+  /* ================= 8. Mode 2: Vault ================= */
+  function getFilteredCards() {
+    const q = ui.vaultSearch.trim().toLowerCase();
+    return store.cards.filter(c => {
+      if (ui.vaultSourceFilter !== 'all' && c.source !== ui.vaultSourceFilter) return false;
+      if (ui.vaultStatusFilter === 'starred' && !c.starred) return false;
+      if (ui.vaultStatusFilter === 'todo' && (c.mySentence && c.mySentence.trim())) return false;
+      if (ui.vaultStatusFilter === 'mastered' && !(c.mySentence && c.mySentence.trim())) return false;
+      if (q) {
+        const hay = `${c.term} ${c.zh} ${c.note} ${c.example} ${c.fr} ${c.mySentence} ${c.tag}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderVault() {
+    updateVaultBadge();
+    const list = getFilteredCards();
+    const grid = $('vaultCardsGrid');
+
+    if (!list.length) {
+      grid.innerHTML = `<div class="card-block" style="grid-column:1/-1; text-align:center; padding:38px 20px; color:var(--ink-secondary);"><div style="font-size:28px; margin-bottom:8px;">🗂️</div><div style="font-weight:700; color:var(--ink);">当前筛选条件下还没有卡片</div><div style="font-size:12.5px; margin-top:4px;">在「雅思精修工坊」或「BCIT BMET 工程库」一键收藏，或点击右上角手动添加</div></div>`;
+      return;
+    }
+
+    const srcLabels = { 'ielts-writing': '✍️ 写作词伙', 'ielts-speaking': '🗣️ 口语表达', 'bmet': '🔬 BMET 术语' };
+    grid.innerHTML = list.map(c => {
+      const isBmet = c.source === 'bmet';
+      const hasSent = Boolean(c.mySentence && c.mySentence.trim());
+      return `
+        <article class="vcard ${c.starred ? 'starred-card' : ''} ${isBmet ? 'bmet-card' : ''}" data-card-id="${esc(c.id)}">
+          <div>
+            <div class="vcard-top">
+              <div class="vcard-badges">
+                <span class="src-badge ${esc(c.source)}">${srcLabels[c.source] || '词卡'}</span>
+                ${c.tag ? `<span class="muted-hint">· ${esc(c.tag)}</span>` : ''}
+                ${hasSent ? `<span class="priority-pill p-now">✓ 已造句</span>` : ''}
+              </div>
+              <button type="button" class="star-btn ${c.starred ? 'on' : ''}" data-star-id="${esc(c.id)}" title="标为重点星标卡片">⭐</button>
+            </div>
+            <div class="vcard-term ${ui.maskTerm ? 'masked-target' : ''}" data-peek="1">${esc(c.term)}</div>
+            <div class="vcard-zh ${ui.maskMeaning ? 'masked-target' : ''}" data-peek="1">${esc(c.zh)}</div>
+            ${c.note ? `<div class="vcard-note ${ui.maskMeaning ? 'masked-target' : ''}" data-peek="1">${esc(c.note)}</div>` : ''}
+            ${c.example ? `<div class="vcard-example ${ui.maskTerm ? 'masked-target' : ''}" data-peek="1">${esc(c.example)}</div>` : ''}
+            ${c.fr ? `<div class="vcard-fr-sub ${ui.maskMeaning ? 'masked-target' : ''}" data-peek="1"><strong>🇫🇷 FR 对照：</strong>${esc(c.fr)}</div>` : ''}
+          </div>
+          <div class="vcard-sentence-box">
+            <textarea class="vcard-sent-input" data-sent-id="${esc(c.id)}" rows="2" placeholder="✍️ 用这个表达自己造一句（自动保存，写完即算真正内化）...">${esc(c.mySentence || '')}</textarea>
+            <div class="vcard-foot">
+              <span>${esc(c.createdAt || '')}</span>
+              <div style="display:flex; gap:8px;">
+                <button type="button" class="btn xs ghost" data-edit-card="${esc(c.id)}">编辑</button>
+                <button type="button" class="btn xs ghost danger-text" data-del-card="${esc(c.id)}">删除</button>
+              </div>
+            </div>
+          </div>
+        </article>
+      `;
+    }).join('');
+  }
+
+  function downloadTextFile(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType || 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 200);
+  }
+
+  function exportAnkiFile(cardsList, format) {
+    if (!cardsList.length) { showToast('没有可导出的卡片'); return; }
+    if (format === 'tsv') {
+      const lines = cardsList.map(c => {
+        const front = c.term.replace(/[\t\r\n]+/g, ' ');
+        const backParts = [
+          `<b>${c.zh}</b>`,
+          c.note ? `💡 ${c.note}` : '',
+          c.example ? `📌 ${c.example}` : '',
+          c.fr ? `🇫🇷 FR: ${c.fr}` : '',
+          c.mySentence ? `✍️ 我的造句: ${c.mySentence}` : ''
+        ].filter(Boolean).join('<br>').replace(/[\t\r\n]+/g, ' ');
+        const tag = (c.source + (c.starred ? ' Starred' : '')).replace(/\s+/g, '_');
+        return `${front}\t${backParts}\t${tag}`;
+      });
+      downloadTextFile(`Anki_DualStudio_${todayStr()}.tsv`, lines.join('\n'), 'text/tab-separated-values;charset=utf-8');
+      showToast(`📱 已导出 ${cardsList.length} 张 Anki 卡片 (.tsv)`);
+    } else {
+      const csvCell = s => `"${String(s || '').replace(/"/g, '""')}"`;
+      const header = ['Front(英文/缩写)', 'Back(中文释义)', '解析或STE100原理', '例句或临床应用', '法语副项(FR)', '我的造句', '分类标签'].map(csvCell).join(',');
+      const rows = cardsList.map(c => [c.term, c.zh, c.note, c.example, c.fr, c.mySentence, `${c.source} ${c.tag || ''}`.trim()].map(csvCell).join(','));
+      downloadTextFile(`Cards_Filtered_${todayStr()}.csv`, '\uFEFF' + [header, ...rows].join('\r\n'), 'text/csv;charset=utf-8');
+      showToast(`📄 已导出当前筛选的 ${cardsList.length} 张卡片 (.csv)`);
+    }
+  }
+
+  function exportMarkdownNotes() {
+    if (!store.cards.length) { showToast('沉淀库暂无卡片'); return; }
+    const groups = [
+      { key: 'ielts-writing', title: '## ✍️ 雅思写作地道词伙 (Academic Writing)' },
+      { key: 'ielts-speaking', title: '## 🗣️ 雅思口语自然表达 (Natural Speaking)' },
+      { key: 'bmet', title: '## 🔬 BCIT BMET 专业工程词汇库 (ASD-STE100 & EN/ZH/FR)' }
+    ];
+    let md = `# DualStudio 语言与专业沉淀笔记（导出于 ${todayStr()}）\n\n`;
+    groups.forEach(g => {
+      const items = store.cards.filter(c => c.source === g.key);
+      if (!items.length) return;
+      md += `${g.title}\n\n`;
+      items.forEach(c => {
+        md += `### ${c.starred ? '⭐ ' : ''}${c.term} — ${c.zh}\n`;
+        if (c.tag) md += `- **分类**：${c.tag}\n`;
+        if (c.note) md += `- **解析 / STE100**：${c.note}\n`;
+        if (c.example) md += `- **例句 / 应用**：${c.example}\n`;
+        if (c.fr) md += `- **法语对照 (FR)**：${c.fr}\n`;
+        if (c.mySentence) md += `- **✍️ 我的造句**：${c.mySentence}\n`;
+        md += '\n';
+      });
+    });
+    downloadTextFile(`DualStudio_Notes_${todayStr()}.md`, md, 'text/markdown;charset=utf-8');
+    showToast('📓 已导出结构化 Markdown 笔记');
+  }
+
+  /* ================= 9. Mode 3: BCIT BMET Engineering Studio ================= */
+  function initBmetTracksSelector() {
+    const sel = $('bmetDisciplineSelect');
+    if (!sel) return;
+    sel.innerHTML = Prompts.BCIT_TRACKS.map((t, idx) =>
+      `<option value="${esc(t.label)}" data-track-idx="${idx}" ${idx === 3 ? 'selected' : ''}>${esc(t.label)}</option>`
+    ).join('');
+    syncBmetTrackChips();
+  }
+
+  function syncBmetTrackChips() {
+    const sel = $('bmetDisciplineSelect');
+    const idx = sel ? sel.selectedIndex : 0;
+    const track = Prompts.BCIT_TRACKS[idx] || Prompts.BCIT_TRACKS[0];
+    if ($('bmetStageDesc')) $('bmetStageDesc').textContent = track.desc;
+
+    const chipsBox = $('bmetDynamicChips');
+    if (chipsBox) {
+      chipsBox.innerHTML = `<span class="muted-hint">本阶段破冰词：</span>` +
+        track.chips.map(ch => `<button type="button" class="chip-btn" data-bmet-try="${esc(ch)}">${esc(ch)}</button>`).join('');
+    }
+  }
+
+  function renderBmetResult(data) {
+    ui.currentBmetResult = data;
+    $('bmetEmptyState').classList.add('hidden');
+    const box = $('bmetResultContainer');
+    box.classList.remove('hidden');
+
+    const alreadyInVault = store.cards.some(c => c.term.toLowerCase() === String(data.term_en || '').toLowerCase());
+
+    box.innerHTML = `
+      <div class="bmet-primary-block">
+        <div class="bmet-term-head">
+          <div>
+            <span class="eyebrow-tag cobalt-tag">${esc(data.discipline || 'BCIT BMET')}</span>
+            <div class="bmet-en-title" style="margin-top:6px;">${esc(data.term_en || '')}</div>
+            <div class="bmet-zh-title">${esc(data.term_zh || '')}</div>
+          </div>
+          <button type="button" class="btn cobalt sm" id="btnCopyBmetSummary">
+            📋 复制词条摘要
+          </button>
+        </div>
+
+        ${data.etymology_or_breakdown ? `
+          <div class="etymology-box">
+            <strong>🧩 词根词缀 / 缩写拆解记忆锚点：</strong>${esc(data.etymology_or_breakdown)}
+          </div>
+        ` : ''}
+
+        <div class="ste100-box">
+          <div class="ste100-label">ASD-STE100 SIMPLIFIED TECHNICAL ENGLISH · 极简工程原理定义</div>
+          <div class="ste100-en">${esc(data.ste100_en || '')}</div>
+          <div class="ste100-zh">${esc(data.ste100_zh || '')}</div>
+        </div>
+
+        <div class="bmet-meta-grid">
+          <div class="bmet-sub-panel">
+            <div style="font-weight:700; margin-bottom:4px; color:var(--ink);">📐 核心公式 / 医用安规与技术指标</div>
+            <div style="font-family:var(--font-mono); font-size:12.5px; color:var(--cobalt);">${esc(data.formula_or_spec || '—')}</div>
+          </div>
+          <div class="bmet-sub-panel">
+            <div style="font-weight:700; margin-bottom:4px; color:var(--ink);">🏥 BCIT 实验台测量 &amp; 医院临床排障视角</div>
+            <div style="color:var(--ink-secondary);">${esc(data.clinical_application || '')}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bmet-secondary-fr-block">
+        <div class="fr-block-title">🇫🇷 次级多语对照 · 法语标准工程/医学术语 (Français Technique)</div>
+        <div style="font-weight:700; font-size:14px; color:var(--ink); margin-bottom:4px;">${esc(data.fr_term || '—')}</div>
+        ${data.fr_usage ? `<div style="font-size:12.5px; color:var(--ink-secondary);">${esc(data.fr_usage)}</div>` : ''}
+      </div>
+    `;
+
+    const copyBmetBtn = $('btnCopyBmetSummary');
+    if (copyBmetBtn) {
+      copyBmetBtn.addEventListener('click', async () => {
+        const text = `${data.term_en} — ${data.term_zh}\n${data.ste100_en || ''}\n${data.ste100_zh || ''}`;
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('📋 已复制词条摘要');
+        } catch (_) {}
+      });
+    }
+  }
+
+  function renderCommResult(data) {
+    $('commEmptyState').classList.add('hidden');
+    const box = $('commResultContainer');
+    box.classList.remove('hidden');
+
+    let html = `
+      <div class="bmet-primary-block">
+        <div class="bmet-term-head">
+          <div>
+            <span class="eyebrow-tag cobalt-tag">COMM 1178 / CLINICAL ENGINEERING STANDARD</span>
+            <div class="bmet-en-title" style="font-size:17px; margin-top:6px;">${esc(data.doc_type || '标准工程改写')}</div>
+          </div>
+          <button type="button" class="btn cobalt sm" id="btnCopyCommStandard">📋 复制标准英文成品</button>
+        </div>
+
+        <div class="ste100-box" style="white-space:pre-line;">
+          <div class="ste100-label">STANDARDIZED BMET OUTPUT · 可直接用于实验报告或医院工单</div>
+          <div class="ste100-en">${esc(data.standardized_en || '')}</div>
+        </div>
+
+        ${data.zh_summary ? `
+          <div class="bmet-sub-panel" style="white-space:pre-line;">
+            <div style="font-weight:700; margin-bottom:4px; color:var(--ink);">中文核对译文</div>
+            <div style="color:var(--ink-secondary);">${esc(data.zh_summary)}</div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+
+    if (Array.isArray(data.ste100_fixes) && data.ste100_fixes.length) {
+      html += `<div class="res-section"><div class="res-sec-title"><span>🔧 ASD-STE100 工程规范化要点对比</span></div>${data.ste100_fixes.map(fxItem => `<div class="diff-card"><div class="diff-orig"><strong>原表述：</strong>${esc(fxItem.before || '')}</div><div class="diff-upg"><strong>工程标准：</strong>${esc(fxItem.after || '')}</div><div class="diff-why"><span>💡 ${esc(fxItem.why || '')}</span></div></div>`).join('')}</div>`;
+    }
+
+    if (Array.isArray(data.extracted_chunks) && data.extracted_chunks.length) {
+      html += renderChunkListHtml('🗂️ 工单/实验报告高频专业词伙', data.extracted_chunks, 'bmet', 'COMM 1178 · 工单');
+    }
+
+    box.innerHTML = html;
+
+    const copyBtn = $('btnCopyCommStandard');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(data.standardized_en || '');
+          showToast('📋 已复制标准工程英文文本');
+        } catch (_) {}
+      });
+    }
+  }
+
+  function renderBmetHistory() {
+    const countEl = $('bmetHistoryCount');
+    const listEl = $('bmetHistoryList');
+    const hist = store.bmetHistory || [];
+    countEl.textContent = `${hist.length} 条历史`;
+
+    if (!hist.length) {
+      listEl.innerHTML = `<div class="muted-hint" style="padding:8px 2px;">解析过的专业缩写会自动留存在这里，随时点开回看。</div>`;
+      return;
+    }
+    listEl.innerHTML = hist.map((item, idx) => `
+      <div class="bmet-hist-item" data-bmet-hist="${idx}">
+        <div>
+          <div style="font-weight:700; color:var(--ink);">${esc(item.term_en)}</div>
+          <div style="font-size:11.5px; color:var(--cobalt);">${esc(item.term_zh)}</div>
+        </div>
+        <span style="color:var(--ink-faint);">→</span>
+      </div>
+    `).join('');
+  }
+
+  /* ================= 10. Event Bindings ================= */
+  function bindEvents() {
+    // 🧊 绑定所有冰霜反应输入框：聚焦时绽放边角冰晶，打字时轻颤散落细微霜花！
+    document.querySelectorAll('.frost-reactive-input').forEach(inp => {
+      inp.addEventListener('focus', () => {
+        if (fx.spawnInputFrostRime) fx.spawnInputFrostRime(inp, 5);
+      });
+      inp.addEventListener('input', () => {
+        const now = Date.now();
+        if (now - ui.lastFrostKeyTs > 190) {
+          ui.lastFrostKeyTs = now;
+          if (fx.spawnInputFrostRime) fx.spawnInputFrostRime(inp, 2);
+        }
+      });
+    });
+
+    $('btnToggleFrost').addEventListener('click', () => {
+      atmos.frostOn = !(atmos.frostOn !== false);
+      saveAtmos();
+      applyFrostSetting();
+      showToast(atmos.frostOn ? '🧊 已开启输入框冰霜结晶动感' : '◌ 已关闭输入框冰霜特效');
+    });
+
+    // Brand Doodle Trigger
+    const brandTrigger = $('kineticBrandTrigger');
+    if (brandTrigger) {
+      const triggerPlay = () => {
+        ui.whisperIdx = (ui.whisperIdx + 1) % DOODLE_WHISPERS.length;
+        const msg = DOODLE_WHISPERS[ui.whisperIdx];
+        const rect = brandTrigger.getBoundingClientRect();
+        if (fx.spawnCelebrationBurst) fx.spawnCelebrationBurst(rect.left + 26, rect.top + 22);
+        setDoodleState('celebrate', msg);
+        setTimeout(() => setDoodleState('bmet'), 550);
+        setTimeout(() => setDoodleState(store.activeMode || 'ielts'), 1150);
+      };
+      brandTrigger.addEventListener('click', triggerPlay);
+      brandTrigger.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); triggerPlay(); }
+      });
+    }
+
+    // Theme Switcher
+    $('btnCycleTheme').addEventListener('click', () => {
+      const idx = THEMES.findIndex(t => t.id === atmos.theme);
+      const next = THEMES[(idx + 1) % THEMES.length];
+      applyTheme(next.id);
+      showToast(`${next.icon} 已切换护眼材质：${next.label}`);
+    });
+
+    // Weather & Holiday Popover
+    $('btnOpenWeatherModal').addEventListener('click', () => {
+      syncWeatherModalPills();
+      openModal('weatherModal');
+    });
+
+    $('pzhSilentBadge').addEventListener('click', () => {
+      refreshAllWeather(true);
+    });
+
+    document.querySelectorAll('.city-preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pid = btn.dataset.cityPreset;
+        if (pid === 'geo') {
+          if (!navigator.geolocation) { showToast('当前浏览器不支持定位'); return; }
+          $('weatherSyncStatus').textContent = '正在获取当前位置...';
+          navigator.geolocation.getCurrentPosition(
+            pos => {
+              atmos.cityId = 'geo';
+              atmos.cityName = '当前位置';
+              atmos.lat = Number(pos.coords.latitude.toFixed(4));
+              atmos.lon = Number(pos.coords.longitude.toFixed(4));
+              saveAtmos();
+              refreshAllWeather(true);
+              showToast('🧭 已同步当前定位天气');
+            },
+            () => { $('weatherSyncStatus').textContent = '未开启定位权限，可直接点击 Surrey / Burnaby 或搜索城市'; }
+          );
+          return;
+        }
+        const preset = CITY_PRESETS[pid];
+        if (preset) {
+          atmos.cityId = preset.id;
+          atmos.cityName = preset.name;
+          atmos.lat = preset.lat;
+          atmos.lon = preset.lon;
+          saveAtmos();
+          refreshAllWeather(true);
+          showToast(`📍 已切换同步地：${preset.name}`);
+        }
+      });
+    });
+
+    $('btnSearchCity').addEventListener('click', async () => {
+      const q = $('customCityInput').value.trim();
+      if (!q) return;
+      $('weatherSyncStatus').textContent = `正在查找城市 "${q}"...`;
+      try {
+        const resp = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=zh`);
+        const data = await resp.json();
+        const hit = data?.results?.[0];
+        if (!hit) {
+          $('weatherSyncStatus').textContent = '未找到该城市，请尝试英文拼写（如 Richmond, Victoria）';
+          return;
+        }
+        atmos.cityId = 'custom';
+        atmos.cityName = hit.name;
+        atmos.lat = hit.latitude;
+        atmos.lon = hit.longitude;
+        saveAtmos();
+        await refreshAllWeather(true);
+        showToast(`📍 已切换同步城市：${hit.name}`);
+      } catch (_) {
+        $('weatherSyncStatus').textContent = '搜索城市需保持网络连接';
+      }
+    });
+
+    $('sceneSelectorGrid').addEventListener('click', e => {
+      const pill = e.target.closest('[data-scene]');
+      if (!pill) return;
+      atmos.sceneMode = pill.dataset.scene;
+      saveAtmos();
+      renderWeatherBadgesAndSyncScene();
+    });
+
+    $('holidaySelectorGrid').addEventListener('click', e => {
+      const pill = e.target.closest('[data-hol]');
+      if (!pill) return;
+      atmos.holidayMode = pill.dataset.hol;
+      saveAtmos();
+      renderWeatherBadgesAndSyncScene();
+      restoreModeDoodle();
+      if (fx.activeHoliday !== 'none' && fx.spawnCelebrationBurst) {
+        fx.spawnCelebrationBurst(54, 34);
+      }
+    });
+
+    // Untangle Progress Loom Step Jumps
+    $('untangleLoomCard').addEventListener('click', e => {
+      const tag = e.target.closest('[data-jump-step]');
+      if (!tag) return;
+      const step = tag.dataset.jumpStep;
+      if (step === 'ideas') { switchRightPanel('ideas'); $('btnRunIdeas').focus(); }
+      else if (step === 'editor') { $('draftEditor').focus(); }
+      else if (step === 'review') { switchRightPanel('review'); $('btnRunReview').focus(); }
+    });
+
+    // Mode Switcher
+    document.querySelectorAll('.mode-tab').forEach(btn => {
+      btn.addEventListener('click', () => switchMode(btn.dataset.mode));
+    });
+
+    // IELTS Task Switcher (T2 / T1 / Speaking / Personal Corpus Studio / Error Log)
+    document.querySelectorAll('.task-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const newTask = btn.dataset.task;
+        if (newTask === 'corpus' || newTask === 'errlog') {
+          store.ieltsSubView = newTask;
+          saveStore();
+          syncIeltsSubView();
+          return;
+        }
+
+        store.ieltsSubView = 'writing';
+        const d = getActiveDraft();
+        if (!d.question.trim() && !d.draft.trim() && !d.imageDataUrl && !d.ideasResult && !d.reviewResult) {
+          d.taskType = newTask;
+          saveStore();
+          renderActiveDraftToEditor();
+          syncIeltsSubView();
+        } else {
+          let existingSameType = store.drafts.find(item => item.taskType === newTask);
+          if (!existingSameType) {
+            existingSameType = createBlankDraft(newTask);
+            store.drafts.unshift(existingSameType);
+          }
+          store.activeDraftId = existingSameType.id;
+          saveStore();
+          renderActiveDraftToEditor();
+          syncIeltsSubView();
+        }
+      });
+    });
+
+    document.querySelectorAll('.sp-part-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = getActiveDraft();
+        d.speakingPart = btn.dataset.sp;
+        saveStore();
+        document.querySelectorAll('.sp-part-btn').forEach(b => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    $('targetBandSelect').addEventListener('change', e => {
+      const d = getActiveDraft();
+      d.targetBand = e.target.value;
+      saveStore();
+    });
+
+    $('draftHistorySelect').addEventListener('change', e => {
+      store.activeDraftId = e.target.value;
+      saveStore();
+      renderActiveDraftToEditor();
+    });
+
+    $('btnNewDraft').addEventListener('click', () => {
+      const curr = getActiveDraft();
+      const fresh = createBlankDraft(curr.taskType);
+      store.drafts.unshift(fresh);
+      store.activeDraftId = fresh.id;
+      saveStore();
+      renderActiveDraftToEditor();
+      showToast('📝 已新建空白练习篇目');
+    });
+
+    $('btnDeleteDraft').addEventListener('click', () => {
+      if (store.drafts.length <= 1) {
+        const d = getActiveDraft();
+        d.question = ''; d.myPoints = ''; d.draft = ''; d.imageDataUrl = '';
+        d.ideasResult = null; d.reviewResult = null;
+        saveStore();
+        renderActiveDraftToEditor();
+        showToast('已清空当前草稿内容');
+        return;
+      }
+      store.drafts = store.drafts.filter(d => d.id !== store.activeDraftId);
+      store.activeDraftId = store.drafts[0].id;
+      saveStore();
+      renderActiveDraftToEditor();
+      showToast('已删除该篇草稿');
+    });
+
+    $('questionInput').addEventListener('input', e => {
+      const d = getActiveDraft();
+      d.question = e.target.value;
+      d.updatedAt = Date.now();
+      saveStore();
+      renderDraftSelector();
+      updateUntangleLoom();
+    });
+
+    if ($('t1MyPointsInput')) {
+      $('t1MyPointsInput').addEventListener('input', e => {
+        const d = getActiveDraft();
+        d.myPoints = e.target.value;
+        d.updatedAt = Date.now();
+        saveStore();
+      });
+    }
+
+    const draftEd = $('draftEditor');
+    draftEd.addEventListener('input', e => {
+      const d = getActiveDraft();
+      d.draft = e.target.value;
+      d.updatedAt = Date.now();
+      ui.lastCursorPos = draftEd.selectionStart;
+      saveStore();
+      updateWordAndParaStats(true);
+    });
+
+    ['click', 'keyup', 'select'].forEach(evName => {
+      draftEd.addEventListener(evName, () => { ui.lastCursorPos = draftEd.selectionStart; });
+    });
+
+    $('btnInsertSkeleton').addEventListener('click', () => {
+      const d = getActiveDraft();
+      let skel = '';
+      if (d.taskType === 't1') {
+        skel = '[Introduction: 改写题目图表统计对象与时间]\n\n[Overview: 宏观总特征 1 + 宏观总特征 2（不写具体琐碎数字）]\n\n[Body 1: 核心组别 A 的起点、变化与极值对比]\n\n[Body 2: 另一组别 B 的对照、平稳段或交叉反超点]';
+      } else if (d.taskType === 'speaking') {
+        skel = '[Direct Answer / 一句话自然切题]\n\n[Context & Specific Story / 具体背景与细节展开]\n\n[Personal Feeling / 为什么印象深或个人真实感受]';
+      } else {
+        skel = '[Introduction: 背景改写 + 清晰个人立场]\n\n[Body Paragraph 1: 核心主论点 -> 因果逻辑解释 -> 具体现实举例]\n\n[Body Paragraph 2: 第二分论点或合理让步讨论 -> 逻辑推进 -> 举例]\n\n[Conclusion: 总结核心理由并重申立场]';
+      }
+      insertIntoDraftEditor(skel, true);
+      showToast('已插入段落结构提示，可直接替换括号内容打字');
+    });
+
+    $('btnTimerToggle').addEventListener('click', () => {
+      if (ui.timerInterval) {
+        clearInterval(ui.timerInterval);
+        ui.timerInterval = null;
+        $('btnTimerToggle').textContent = '▶ 继续';
+      } else {
+        ui.timerInterval = setInterval(() => {
+          ui.timerSeconds += 1;
+          const m = String(Math.floor(ui.timerSeconds / 60)).padStart(2, '0');
+          const s = String(ui.timerSeconds % 60).padStart(2, '0');
+          $('timerDisplay').textContent = `${m}:${s}`;
+        }, 1000);
+        $('btnTimerToggle').textContent = '⏸ 暂停';
+      }
+    });
+
+    $('btnTimerReset').addEventListener('click', () => {
+      if (ui.timerInterval) { clearInterval(ui.timerInterval); ui.timerInterval = null; }
+      ui.timerSeconds = 0;
+      $('timerDisplay').textContent = '00:00';
+      $('btnTimerToggle').textContent = '▶ 计时';
+    });
+
+    // Task 1 Image
+    $('btnPickT1Image').addEventListener('click', e => { e.stopPropagation(); $('t1FileInput').click(); });
+    $('t1DropEmpty').addEventListener('click', () => $('t1FileInput').click());
+    $('t1FileInput').addEventListener('change', e => {
+      if (e.target.files && e.target.files[0]) handleImageFile(e.target.files[0]);
+      e.target.value = '';
+    });
+
+    const dropZone = $('t1ImageZone');
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) handleImageFile(e.dataTransfer.files[0]);
+    });
+
+    document.addEventListener('paste', e => {
+      const d = getActiveDraft();
+      if (store.activeMode !== 'ielts' || d.taskType !== 't1') return;
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf('image') !== -1) {
+          const file = items[i].getAsFile();
+          if (file) { e.preventDefault(); handleImageFile(file); break; }
+        }
+      }
+    });
+
+    $('btnZoomT1Img').addEventListener('click', () => {
+      const d = getActiveDraft();
+      if (!d.imageDataUrl) return;
+      $('lightboxImg').src = d.imageDataUrl;
+      openModal('imgLightboxModal');
+    });
+    $('t1PreviewImg').addEventListener('click', () => $('btnZoomT1Img').click());
+    $('btnRemoveT1Img').addEventListener('click', () => {
+      const d = getActiveDraft();
+      d.imageDataUrl = '';
+      saveStore();
+      renderT1ImagePreview('');
+    });
+
+    // Stuck Helper
+    $('btnAskStuck').addEventListener('click', () => {
+      const q = $('stuckInput').value.trim();
+      if (!q) { showToast('请先输入你卡壳想表达的中文意思或半截英文'); $('stuckInput').focus(); return; }
+      const d = getActiveDraft();
+      const pos = typeof ui.lastCursorPos === 'number' ? ui.lastCursorPos : d.draft.length;
+      const snippet = d.draft.slice(Math.max(0, pos - 140), pos).trim();
+
+      const promptText = Prompts.buildStuckPrompt({
+        taskType: d.taskType, speakingPart: d.speakingPart, targetBand: d.targetBand,
+        question: d.question, draftSnippet: snippet, query: q
+      });
+
+      runAiWorkflow({
+        title: '写中卡壳地道表达急救',
+        promptText, imageDataUrl: '',
+        loadingEl: $('ieltsLoadingBox'), loadingTextEl: $('ieltsLoadingText'),
+        loadingMsg: '正在推敲地道表达选项...',
+        onSuccess: res => {
+          const box = $('stuckResultsBox');
+          const opts = Array.isArray(res.options) ? res.options : [];
+          if (!opts.length) { showToast('未解析到候选表达'); return; }
+          box.classList.remove('hidden');
+          box.innerHTML = opts.map(opt => {
+            const payload = encodeURIComponent(JSON.stringify({ term: opt.chunk || opt.en, zh: opt.zh || q, note: opt.note || '', example: opt.en || '' }));
+            return `
+              <div class="stuck-option-card">
+                <div>
+                  <div class="stuck-exp-en">${esc(opt.en || '')}</div>
+                  <div class="stuck-exp-note">${opt.chunk ? `<strong>核心搭配：</strong>${esc(opt.chunk)} · ` : ''}${esc(opt.note || '')}</div>
+                </div>
+                <div class="stuck-card-btns">
+                  <button type="button" class="btn xs teal" data-insert-stuck="${esc(opt.en || '')}">↙ 插入光标处</button>
+                </div>
+              </div>
+            `;
+          }).join('');
+        }
+      });
+    });
+
+    $('stuckInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); $('btnAskStuck').click(); }
+    });
+
+    $('stuckResultsBox').addEventListener('click', e => {
+      const insBtn = e.target.closest('[data-insert-stuck]');
+      if (insBtn) { insertIntoDraftEditor(insBtn.dataset.insertStuck, false); showToast('已插入正文光标处'); return; }
+      const saveBtn = e.target.closest('[data-save-stuck]');
+      if (saveBtn) {
+        const d = getActiveDraft();
+        const ck = JSON.parse(decodeURIComponent(saveBtn.dataset.saveStuck));
+        addCardToVault({
+          source: d.taskType === 'speaking' ? 'ielts-speaking' : 'ielts-writing',
+          tag: d.taskType === 't1' ? 'Task 1' : (d.taskType === 'speaking' ? d.speakingPart : 'Task 2'),
+          term: ck.term, zh: ck.zh, note: ck.note, example: ck.example
+        });
+      }
+    });
+
+    // Right Pane: Ideas & Review
+    document.querySelectorAll('.cv-tab').forEach(btn => {
+      btn.addEventListener('click', () => switchRightPanel(btn.dataset.rview));
+    });
+
+    $('btnRunIdeas').addEventListener('click', () => {
+      const d = getActiveDraft();
+      if (!d.question.trim() && !(d.taskType === 't1' && d.imageDataUrl) && !(d.taskType === 't1' && (d.myPoints || '').trim())) {
+        showToast('请先在左侧贴入题目（或上传 Task 1 图表）');
+        $('questionInput').focus();
+        return;
+      }
+      switchRightPanel('ideas');
+      let combinedDraft = d.draft || '';
+      if (d.taskType === 't1' && d.myPoints && d.myPoints.trim() && !combinedDraft.includes('我标的点：')) {
+        combinedDraft = `我标的点：${d.myPoints.trim()}${combinedDraft.trim() ? '\n' + combinedDraft : ''}`;
+      }
+      const promptText = Prompts.buildIdeasPrompt({
+        taskType: d.taskType, speakingPart: d.speakingPart, targetBand: d.targetBand,
+        question: d.question, draft: combinedDraft, hasImage: Boolean(d.taskType === 't1' && d.imageDataUrl)
+      });
+
+      runAiWorkflow({
+        title: '审题破题与分论点启发',
+        promptText, imageDataUrl: d.taskType === 't1' ? d.imageDataUrl : '',
+        loadingEl: $('ieltsLoadingBox'), loadingTextEl: $('ieltsLoadingText'),
+        loadingMsg: '正在拆解题目与构建分论点脚手架...',
+        onSuccess: parsed => {
+          d.ideasResult = parsed;
+          saveStore();
+          renderIdeasOutput(parsed);
+          updateUntangleLoom();
+          showToast('💡 审题与思路脚手架已生成！');
+        }
+      });
+    });
+
+    $('btnRunReview').addEventListener('click', () => {
+      const d = getActiveDraft();
+      if (!d.draft.trim()) {
+        showToast('请先在左侧打字区输入你的练习草稿（哪怕先写一段也可以测）');
+        $('draftEditor').focus();
+        return;
+      }
+      switchRightPanel('review');
+      const promptText = Prompts.buildReviewPrompt({
+        taskType: d.taskType, speakingPart: d.speakingPart, targetBand: d.targetBand,
+        question: d.question, draft: d.draft, hasImage: Boolean(d.taskType === 't1' && d.imageDataUrl)
+      });
+
+      runAiWorkflow({
+        title: '考官四维诊断与保原意升级',
+        promptText, imageDataUrl: d.taskType === 't1' ? d.imageDataUrl : '',
+        loadingEl: $('ieltsLoadingBox'), loadingTextEl: $('ieltsLoadingText'),
+        loadingMsg: '考官正在逐句对比并提炼地道词伙...',
+        onSuccess: parsed => {
+          d.reviewResult = parsed;
+          recordReviewErrorsToLog(d, parsed);
+          saveStore();
+          updateErrorLogBadge();
+          renderReviewOutput(parsed);
+          updateUntangleLoom();
+          showToast('🎯 考官四维精修已生成，错句已自动归入「纠错复盘本」');
+        }
+      });
+    });
+
+    $('btnLoadDemoIelts').addEventListener('click', () => {
+      const d = getActiveDraft();
+      d.taskType = 't2';
+      d.question = Prompts.DEMO_DATA.question_t2;
+      d.draft = Prompts.DEMO_DATA.draft_t2;
+      d.ideasResult = Prompts.DEMO_DATA.ideas_t2;
+      d.reviewResult = Prompts.DEMO_DATA.review_t2;
+      saveStore();
+      renderActiveDraftToEditor();
+      switchRightPanel('review');
+      pulseDoodleBump();
+      showToast('👀 已载入演示（右上方三步流线仪已随之点亮！）');
+    });
+
+    [$('ideasResultContainer'), $('reviewResultContainer'), $('commResultContainer')].forEach(panel => {
+      if (!panel) return;
+      panel.addEventListener('click', e => {
+        const insBtn = e.target.closest('[data-insert-text]');
+        if (insBtn) { insertIntoDraftEditor(insBtn.dataset.insertText, false); showToast('已插入正文光标处'); return; }
+        const blkBtn = e.target.closest('[data-insert-block]');
+        if (blkBtn) { insertIntoDraftEditor(blkBtn.dataset.insertBlock, true); showToast('已将结构提纲贴入左侧编辑区'); return; }
+        const repBtn = e.target.closest('[data-replace-idx]');
+        if (repBtn) {
+          const d = getActiveDraft();
+          const idx = Number(repBtn.dataset.replaceIdx);
+          const item = d.reviewResult?.sentence_upgrades?.[idx];
+          if (item && item.original && d.draft.includes(item.original)) {
+            d.draft = d.draft.replace(item.original, item.upgraded);
+            $('draftEditor').value = d.draft;
+            saveStore();
+            updateWordAndParaStats(false);
+            repBtn.textContent = '✓ 已替换';
+            showToast('✅ 已将正文中的原句替换为升级句');
+          } else {
+            insertIntoDraftEditor(item?.upgraded || '', true);
+            showToast('未精确匹配到原句，已为你追加在光标处');
+          }
+          return;
+        }
+        const copyClaudeBtn = e.target.closest('[data-copy-claude]');
+        if (copyClaudeBtn) {
+          const d = getActiveDraft();
+          const mode = copyClaudeBtn.dataset.copyClaude;
+          const errList = extractClaudeErrorList(d.reviewResult);
+          const finalOut = mode === 'both'
+            ? `【作文原文】\n${(d.draft || '').trim()}\n\n${errList}`
+            : errList;
+          navigator.clipboard.writeText(finalOut).then(() => {
+            showToast(mode === 'both' ? '📋 已复制「原文 + 错误清单」，可直接发给 Claude！' : '📋 已复制错误清单！');
+          }).catch(() => {
+            showToast('复制失败，请手动选中复制');
+          });
+          return;
+        }
+        const copyChunkBtn = e.target.closest('[data-copy-chunk]');
+        if (copyChunkBtn) {
+          navigator.clipboard.writeText(copyChunkBtn.dataset.copyChunk || '').then(() => {
+            showToast('📋 已复制语块');
+          }).catch(() => {});
+          return;
+        }
+      });
+    });
+
+    /* ---- Personal Corpus & Sentence Drill Events ---- */
+    if ($('corpusRegisterTabs')) {
+      $('corpusRegisterTabs').addEventListener('click', e => {
+        const pill = e.target.closest('[data-creg]');
+        if (!pill) return;
+        ui.corpusRegFilter = pill.dataset.creg;
+        $('corpusRegisterTabs').querySelectorAll('.f-pill').forEach(b => b.classList.toggle('active', b === pill));
+        renderCorpusStudio(true);
+      });
+    }
+
+    if ($('corpusStatusTabs')) {
+      $('corpusStatusTabs').addEventListener('click', e => {
+        const pill = e.target.closest('[data-cst]');
+        if (!pill) return;
+        ui.corpusStatusFilter = pill.dataset.cst;
+        $('corpusStatusTabs').querySelectorAll('.f-pill').forEach(b => b.classList.toggle('active', b === pill));
+        renderCorpusStudio(true);
+      });
+    }
+
+    if ($('btnCorpusMaskTerm')) {
+      $('btnCorpusMaskTerm').addEventListener('click', () => {
+        ui.corpusMaskTerm = !ui.corpusMaskTerm;
+        $('btnCorpusMaskTerm').classList.toggle('active', ui.corpusMaskTerm);
+        renderCorpusList(getFilteredCorpusItems());
+        showToast(ui.corpusMaskTerm ? '🙈 已遮住左侧英文语块：看着中文释义默想表达吧' : '👁️ 已取消英文遮罩');
+      });
+    }
+
+    if ($('corpusSearchInput')) {
+      $('corpusSearchInput').addEventListener('input', e => {
+        ui.corpusSearch = e.target.value;
+        renderCorpusStudio(true);
+      });
+    }
+
+    if ($('corpusItemsList')) {
+      $('corpusItemsList').addEventListener('click', e => {
+        const stBtn = e.target.closest('[data-toggle-corpus-status]');
+        if (stBtn) {
+          e.stopPropagation();
+          toggleCorpusItemStatus(stBtn.dataset.toggleCorpusStatus);
+          return;
+        }
+        const row = e.target.closest('[data-select-corpus]');
+        if (row) {
+          selectCorpusItem(row.dataset.selectCorpus, false);
+        }
+      });
+    }
+
+    if ($('btnToggleCorpusStatus')) {
+      $('btnToggleCorpusStatus').addEventListener('click', () => {
+        if (ui.activeCorpusId) toggleCorpusItemStatus(ui.activeCorpusId);
+      });
+    }
+
+    if ($('btnDeleteCustomCorpus')) {
+      $('btnDeleteCustomCorpus').addEventListener('click', () => {
+        if (!ui.activeCorpusId) return;
+        store.customCorpus = (store.customCorpus || []).filter(x => x.id !== ui.activeCorpusId);
+        ui.activeCorpusId = '';
+        saveStore();
+        renderCorpusStudio(false);
+        showToast('已删除该条自定义语块');
+      });
+    }
+
+    if ($('btnPeekCorpusExample')) {
+      $('btnPeekCorpusExample').addEventListener('click', () => {
+        ui.peekExample = !ui.peekExample;
+        renderCorpusFocusPanel(true);
+      });
+    }
+
+    if ($('btnToggleCorpusHints')) {
+      $('btnToggleCorpusHints').addEventListener('click', () => {
+        ui.showHints = !ui.showHints;
+        renderCorpusFocusPanel(true);
+      });
+    }
+
+    if ($('btnAiMoreCorpusHints')) {
+      $('btnAiMoreCorpusHints').addEventListener('click', runCorpusAiHints);
+    }
+
+    if ($('corpusSentenceInput')) {
+      $('corpusSentenceInput').addEventListener('input', e => {
+        if (!ui.activeCorpusId) return;
+        const prog = ensureCorpusProgress(ui.activeCorpusId, 'todo');
+        prog.draftSentence = e.target.value;
+        prog.updatedAt = Date.now();
+        saveStore();
+      });
+      $('corpusSentenceInput').addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          runCorpusSentenceGrade();
+        }
+      });
+    }
+
+    if ($('btnGradeCorpusSentence')) {
+      $('btnGradeCorpusSentence').addEventListener('click', runCorpusSentenceGrade);
+    }
+
+    if ($('btnNextTodoCorpus')) {
+      $('btnNextTodoCorpus').addEventListener('click', () => pickNextCorpusItem('todo'));
+    }
+
+    if ($('btnQuizTodoCorpus')) {
+      $('btnQuizTodoCorpus').addEventListener('click', () => pickNextCorpusItem('todo'));
+    }
+
+    if ($('btnQuizMasteredCorpus')) {
+      $('btnQuizMasteredCorpus').addEventListener('click', () => pickNextCorpusItem('mastered'));
+    }
+
+    if ($('corpusGradeResult')) {
+      $('corpusGradeResult').addEventListener('click', e => {
+        const masterNextBtn = e.target.closest('[data-mark-mastered-next]');
+        if (masterNextBtn) {
+          const cid = masterNextBtn.dataset.markMasteredNext;
+          const prog = ensureCorpusProgress(cid, 'todo');
+          prog.draftSentence = '';
+          toggleCorpusItemStatus(cid, 'mastered');
+          pickNextCorpusItem('todo');
+          return;
+        }
+        const nextBtn = e.target.closest('[data-jump-next-corpus]');
+        if (nextBtn) {
+          pickNextCorpusItem('todo');
+          return;
+        }
+        const copyErrBtn = e.target.closest('[data-copy-corpus-claude]');
+        if (copyErrBtn) {
+          navigator.clipboard.writeText(copyErrBtn.dataset.copyCorpusClaude || '').then(() => {
+            showToast('📋 已复制该条错误记录');
+          }).catch(() => {});
+          return;
+        }
+        const gotoLogBtn = e.target.closest('[data-goto-errlog]');
+        if (gotoLogBtn) {
+          store.ieltsSubView = 'errlog';
+          saveStore();
+          syncIeltsSubView();
+          return;
+        }
+        const savePassBtn = e.target.closest('[data-save-pass-errlog]');
+        if (savePassBtn) {
+          const cid = savePassBtn.dataset.savePassErrlog;
+          const item = getAllCorpusItems().find(x => x.id === cid);
+          const g = ui.latestCorpusGradeById[cid];
+          if (item && g) {
+            recordErrorLogUnit({
+              date: todayStr(),
+              kind: 'corpus',
+              kindLabel: '语块造句',
+              topic: item.term,
+              context: item.origin || '',
+              original: g._userSentence || '',
+              corrected: g.corrected || g._userSentence || '',
+              reason: g.feedback || g.chunk_check || '',
+              naturalNote: g.natural_note || ''
+            });
+            g._autoLogged = true;
+            saveStore();
+            updateErrorLogBadge();
+            renderCorpusFocusPanel(true);
+            showToast('📒 已收进纠错复盘本！');
+          }
+        }
+      });
+    }
+
+    if ($('btnToggleCorpusHistory')) {
+      $('btnToggleCorpusHistory').addEventListener('click', () => {
+        ui.showHistory = !ui.showHistory;
+        renderCorpusFocusPanel(true);
+      });
+    }
+
+    if ($('btnOpenAddCorpusModal')) {
+      $('btnOpenAddCorpusModal').addEventListener('click', () => {
+        $('newCorpusRegister').value = 'writing-both';
+        $('newCorpusTerm').value = '';
+        $('newCorpusZh').value = '';
+        $('newCorpusExample').value = '';
+        $('newCorpusOrigin').value = '';
+        openModal('corpusAddModal');
+      });
+    }
+
+    if ($('btnSaveNewCorpus')) {
+      $('btnSaveNewCorpus').addEventListener('click', () => {
+        const term = ($('newCorpusTerm').value || '').trim();
+        if (!term) {
+          showToast('请填写语块表达');
+          $('newCorpusTerm').focus();
+          return;
+        }
+        const regVal = $('newCorpusRegister').value;
+        const register = regVal === 'speaking-only' ? 'speaking' : 'writing';
+        const alsoSpoken = regVal === 'writing-both';
+        const newItem = {
+          id: uid('ck_usr'),
+          isCustom: true,
+          register,
+          alsoSpoken,
+          term,
+          zh: ($('newCorpusZh').value || '').trim(),
+          example: ($('newCorpusExample').value || '').trim(),
+          origin: ($('newCorpusOrigin').value || '').trim() || '手动新增',
+          defaultStatus: 'todo',
+          topicHints: []
+        };
+        store.customCorpus = Array.isArray(store.customCorpus) ? store.customCorpus : [];
+        store.customCorpus.unshift(newItem);
+        ui.activeCorpusId = newItem.id;
+        saveStore();
+        closeModal('corpusAddModal');
+        renderCorpusStudio(false);
+        showToast(`✅ 已加入语块库：${term}`);
+      });
+    }
+
+    if ($('btnMobileBackToCorpusList')) {
+      $('btnMobileBackToCorpusList').addEventListener('click', () => {
+        $('corpusItemsList')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+
+    /* ---- Cloud Sync (Phone ⇄ PC) Events ---- */
+    if ($('btnOpenSyncModal')) {
+      $('btnOpenSyncModal').addEventListener('click', () => {
+        $('syncGithubTokenInput').value = syncCfg.githubToken || '';
+        $('syncGistIdInput').value = syncCfg.gistId || '';
+        $('syncPagesUrlInput').value = syncCfg.pagesUrl || (window.location.protocol.startsWith('http') ? (window.location.origin + window.location.pathname) : '');
+        $('syncIncludeAiKeyChk').checked = syncCfg.syncAiKey !== false;
+        const st = $('cloudSyncModalStatus');
+        if (st) {
+          st.style.color = 'var(--ink-secondary)';
+          st.textContent = syncCfg.enabled && syncCfg.gistId
+            ? `✅ 当前双向云同步开启中（云端库 ID：${syncCfg.gistId}）`
+            : '粘贴 GitHub Token 后点「⚡ 连接并立即双向同步」即可自动建库同步。';
+        }
+        openModal('cloudSyncModal');
+      });
+    }
+
+    if ($('btnEnableAndSyncNow')) {
+      $('btnEnableAndSyncNow').addEventListener('click', async () => {
+        const tok = ($('syncGithubTokenInput').value || '').trim();
+        const st = $('cloudSyncModalStatus');
+        if (!tok) {
+          showToast('请先粘贴 ghp_... 开头的 GitHub Token');
+          $('syncGithubTokenInput').focus();
+          return;
+        }
+        syncCfg.githubToken = tok;
+        syncCfg.gistId = ($('syncGistIdInput').value || '').trim();
+        syncCfg.pagesUrl = ($('syncPagesUrlInput').value || '').trim();
+        syncCfg.syncAiKey = Boolean($('syncIncludeAiKeyChk').checked);
+        syncCfg.enabled = true;
+        saveSyncConfig();
+        if (st) {
+          st.style.color = 'var(--ink-secondary)';
+          st.textContent = '正在连接 GitHub 私人加密云同步库...';
+        }
+        await ensureOrSyncGist('both');
+        if (!syncCfg.pagesUrl) {
+          try {
+            const uResp = await fetch('https://api.github.com/user', {
+              headers: { 'Accept': 'application/vnd.github+json', 'Authorization': `Bearer ${tok}` }
+            });
+            if (uResp.ok) {
+              const uData = await uResp.json();
+              if (uData && uData.login) {
+                syncCfg.pagesUrl = `https://${uData.login}.github.io/dual-studio/`;
+                saveSyncConfig();
+              }
+            }
+          } catch (_) {}
+        }
+        $('syncGistIdInput').value = syncCfg.gistId || '';
+        $('syncPagesUrlInput').value = syncCfg.pagesUrl || '';
+        if (syncCfg.gistId && st && !st.textContent.startsWith('❌')) {
+          st.style.color = 'var(--teal)';
+          st.textContent = `✅ 双向自动同步已打通！（Gist ID: ${syncCfg.gistId}）。现在直接点旁边「📱 复制手机免输密码专属登录链接」发到手机微信打开即可！`;
+          showToast('☁️ 手机 ⇄ 电脑双向云同步已开启！');
+        }
+      });
+    }
+
+    if ($('btnCopyMobileMagicLink')) {
+      $('btnCopyMobileMagicLink').addEventListener('click', () => {
+        syncCfg.githubToken = ($('syncGithubTokenInput').value || '').trim() || syncCfg.githubToken;
+        syncCfg.gistId = ($('syncGistIdInput').value || '').trim() || syncCfg.gistId;
+        syncCfg.pagesUrl = ($('syncPagesUrlInput').value || '').trim() || syncCfg.pagesUrl;
+        saveSyncConfig();
+        if (!syncCfg.githubToken) {
+          showToast('请先填写 GitHub Token 并连接一次同步');
+          return;
+        }
+        if (!syncCfg.pagesUrl) {
+          showToast('请先完成手机网页地址部署（填入 https://...github.io/... 地址）后再生成专属登录链接');
+          $('syncPagesUrlInput').focus();
+          return;
+        }
+        const link = generateMobileMagicLink();
+        navigator.clipboard.writeText(link).then(() => {
+          showToast('📱 已复制手机专属免密登录链接！发到自己微信点开即自动绑定同步');
+        }).catch(() => {});
+      });
+    }
+
+    if ($('btnDisableCloudSync')) {
+      $('btnDisableCloudSync').addEventListener('click', () => {
+        syncCfg.enabled = false;
+        saveSyncConfig();
+        updateCloudSyncBadge();
+        const st = $('cloudSyncModalStatus');
+        if (st) {
+          st.style.color = 'var(--ink-muted)';
+          st.textContent = '已暂停本机自动云同步（本地练习数据完好保留）。';
+        }
+        showToast('已暂停本机云同步');
+      });
+    }
+
+    // 当从手机切回电脑或解锁屏幕回到页面时，自动静默拉取另一端刚刚更新的进度！
+    const autoPullOnResume = () => {
+      if (document.hidden || !syncCfg.enabled || !syncCfg.githubToken) return;
+      const now = Date.now();
+      if (now - cloudState.lastPullCheckTs < 8000) return;
+      cloudState.lastPullCheckTs = now;
+      ensureOrSyncGist('pull');
+    };
+    document.addEventListener('visibilitychange', autoPullOnResume);
+    window.addEventListener('focus', autoPullOnResume);
+
+    /* ---- Dated Error & Review Log Events ---- */
+    if ($('errLogDateSelect')) {
+      $('errLogDateSelect').addEventListener('change', e => {
+        ui.errLogDateFilter = e.target.value;
+        renderErrorLogStudio();
+      });
+    }
+
+    if ($('errLogKindTabs')) {
+      $('errLogKindTabs').addEventListener('click', e => {
+        const pill = e.target.closest('[data-ekind]');
+        if (!pill) return;
+        ui.errLogKindFilter = pill.dataset.ekind;
+        $('errLogKindTabs').querySelectorAll('.f-pill').forEach(b => b.classList.toggle('active', b === pill));
+        renderErrorLogStudio();
+      });
+    }
+
+    if ($('errLogSearchInput')) {
+      $('errLogSearchInput').addEventListener('input', e => {
+        ui.errLogSearch = e.target.value;
+        renderErrorLogStudio();
+      });
+    }
+
+    if ($('errLogCardsList')) {
+      $('errLogCardsList').addEventListener('click', e => {
+        const copyBtn = e.target.closest('[data-copy-errunit]');
+        if (copyBtn) {
+          const unit = (store.errorLog || []).find(u => u.id === copyBtn.dataset.copyErrunit);
+          if (!unit) return;
+          const txt = formatErrorLogUnitText(unit);
+          navigator.clipboard.writeText(txt).then(() => {
+            const origLabel = copyBtn.textContent;
+            copyBtn.textContent = '✓ 已复制整块';
+            setTimeout(() => { copyBtn.textContent = origLabel; }, 1400);
+            showToast(`📋 已复制「${unit.topic}」复盘块，可直接去粘贴！`);
+          }).catch(() => {
+            showToast('复制失败，请手动选中文本框复制');
+          });
+          return;
+        }
+        const delBtn = e.target.closest('[data-del-errunit]');
+        if (delBtn) {
+          store.errorLog = (store.errorLog || []).filter(u => u.id !== delBtn.dataset.delErrunit);
+          saveStore();
+          renderErrorLogStudio();
+          showToast('已移除该条纠错记录');
+        }
+      });
+    }
+
+    if ($('btnCopyTodayErrLog')) {
+      $('btnCopyTodayErrLog').addEventListener('click', () => {
+        const today = todayStr();
+        const units = (store.errorLog || []).filter(u => u.date === today);
+        if (!units.length) {
+          showToast(`今天 (${today}) 还没有纠错记录可复制`);
+          return;
+        }
+        const combined = units.map(formatErrorLogUnitText).join('\n\n---\n\n');
+        navigator.clipboard.writeText(combined).then(() => {
+          showToast(`📋 已一键复制今日全部 ${units.length} 个纠错块！`);
+        }).catch(() => {});
+      });
+    }
+
+    if ($('btnCopyFilteredErrLog')) {
+      $('btnCopyFilteredErrLog').addEventListener('click', () => {
+        const units = getFilteredErrorLogUnits();
+        if (!units.length) {
+          showToast('当前列表没有可复制的记录');
+          return;
+        }
+        const combined = units.map(formatErrorLogUnitText).join('\n\n---\n\n');
+        navigator.clipboard.writeText(combined).then(() => {
+          showToast(`📋 已复制当前列表共 ${units.length} 个纠错块！`);
+        }).catch(() => {});
+      });
+    }
+
+    if ($('btnToggleManualErrForm')) {
+      $('btnToggleManualErrForm').addEventListener('click', () => {
+        const box = $('manualErrFormBox');
+        if (!box) return;
+        const willShow = box.classList.contains('hidden');
+        box.classList.toggle('hidden', !willShow);
+        if (willShow) {
+          $('manualErrDate').value = todayStr();
+          $('manualErrTopic').focus();
+        }
+      });
+    }
+
+    if ($('btnCancelManualErr')) {
+      $('btnCancelManualErr').addEventListener('click', () => {
+        $('manualErrFormBox')?.classList.add('hidden');
+      });
+    }
+
+    if ($('btnSaveManualErr')) {
+      $('btnSaveManualErr').addEventListener('click', () => {
+        const topic = ($('manualErrTopic').value || '').trim();
+        const orig = ($('manualErrOrig').value || '').trim();
+        if (!topic || !orig) {
+          showToast('请至少填写「知识点/语块名称」和「原句/错法」');
+          return;
+        }
+        recordErrorLogUnit({
+          date: ($('manualErrDate').value || '').trim() || todayStr(),
+          kind: 'corpus',
+          kindLabel: '手动纠错',
+          topic,
+          context: ($('manualErrContext').value || '').trim(),
+          original: orig,
+          corrected: ($('manualErrCorr').value || '').trim(),
+          reason: ($('manualErrReason').value || '').trim(),
+          naturalNote: ''
+        });
+        saveStore();
+        $('manualErrTopic').value = '';
+        $('manualErrOrig').value = '';
+        $('manualErrCorr').value = '';
+        $('manualErrReason').value = '';
+        $('manualErrFormBox')?.classList.add('hidden');
+        renderErrorLogStudio();
+        showToast(`✅ 已记入纠错复盘本：${topic}`);
+      });
+    }
+
+    /* ---- Vault Events ---- */
+    $('btnToggleExportBar').addEventListener('click', () => {
+      const drawer = $('exportDrawerBody');
+      const isHidden = drawer.classList.toggle('hidden');
+      $('exportChevron').textContent = isHidden ? '展开工具栏 ▾' : '收起工具栏 ▴';
+    });
+
+    $('vaultSourceTabs').addEventListener('click', e => {
+      const btn = e.target.closest('[data-vsrc]');
+      if (!btn) return;
+      ui.vaultSourceFilter = btn.dataset.vsrc;
+      $('vaultSourceTabs').querySelectorAll('.f-pill').forEach(b => b.classList.toggle('active', b === btn));
+      renderVault();
+    });
+
+    $('vaultStatusTabs').addEventListener('click', e => {
+      const btn = e.target.closest('[data-vst]');
+      if (!btn) return;
+      ui.vaultStatusFilter = btn.dataset.vst;
+      $('vaultStatusTabs').querySelectorAll('.f-pill').forEach(b => b.classList.toggle('active', b === btn));
+      renderVault();
+    });
+
+    $('btnMaskTerm').addEventListener('click', () => {
+      ui.maskTerm = !ui.maskTerm;
+      $('btnMaskTerm').classList.toggle('active', ui.maskTerm);
+      renderVault();
+    });
+
+    $('btnMaskMeaning').addEventListener('click', () => {
+      ui.maskMeaning = !ui.maskMeaning;
+      $('btnMaskMeaning').classList.toggle('active', ui.maskMeaning);
+      renderVault();
+    });
+
+    $('btnShuffleVault').addEventListener('click', () => {
+      for (let i = store.cards.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = store.cards[i]; store.cards[i] = store.cards[j]; store.cards[j] = tmp;
+      }
+      renderVault();
+      pulseDoodleBump();
+      showToast('🎲 已随机洗牌打乱卡片顺序');
+    });
+
+    $('vaultSearchInput').addEventListener('input', e => { ui.vaultSearch = e.target.value; renderVault(); });
+
+    $('vaultCardsGrid').addEventListener('click', e => {
+      const peekEl = e.target.closest('[data-peek]');
+      if (peekEl && peekEl.classList.contains('masked-target')) { peekEl.classList.toggle('peeked'); return; }
+      const starBtn = e.target.closest('[data-star-id]');
+      if (starBtn) {
+        const card = store.cards.find(c => c.id === starBtn.dataset.starId);
+        if (card) { card.starred = !card.starred; saveStore(); renderVault(); }
+        return;
+      }
+      const delBtn = e.target.closest('[data-del-card]');
+      if (delBtn) {
+        store.cards = store.cards.filter(c => c.id !== delBtn.dataset.delCard);
+        saveStore(); renderVault(); showToast('已移除卡片');
+        return;
+      }
+      const editBtn = e.target.closest('[data-edit-card]');
+      if (editBtn) {
+        const card = store.cards.find(c => c.id === editBtn.dataset.editCard);
+        if (card) openCardModal(card);
+      }
+    });
+
+    $('vaultCardsGrid').addEventListener('input', e => {
+      const sentBox = e.target.closest('[data-sent-id]');
+      if (!sentBox) return;
+      const card = store.cards.find(c => c.id === sentBox.dataset.sentId);
+      if (card) { card.mySentence = sentBox.value; saveStore(); }
+    });
+
+    $('btnOpenNewCardModal').addEventListener('click', () => openCardModal(null));
+    $('btnSaveCardModal').addEventListener('click', () => {
+      const term = $('editCardTerm').value.trim();
+      const zh = $('editCardZh').value.trim();
+      if (!term || !zh) { showToast('请至少填写核心英文词伙/缩写与中文释义'); return; }
+      const editId = $('editCardId').value;
+      if (editId) {
+        const card = store.cards.find(c => c.id === editId);
+        if (card) {
+          card.source = $('editCardSource').value;
+          card.tag = $('editCardTag').value.trim();
+          card.term = term; card.zh = zh;
+          card.note = $('editCardNote').value.trim();
+          card.example = $('editCardExample').value.trim();
+          card.fr = $('editCardFr').value.trim();
+          card.mySentence = $('editCardMySentence').value.trim();
+        }
+      } else {
+        store.cards.unshift({
+          id: uid('card'),
+          source: $('editCardSource').value,
+          tag: $('editCardTag').value.trim(),
+          term, zh,
+          note: $('editCardNote').value.trim(),
+          example: $('editCardExample').value.trim(),
+          fr: $('editCardFr').value.trim(),
+          mySentence: $('editCardMySentence').value.trim(),
+          starred: false,
+          createdAt: todayStr()
+        });
+      }
+      saveStore();
+      closeModal('cardEditModal');
+      renderVault();
+      showToast('✅ 卡片已保存');
+    });
+
+    $('btnExportAnkiAll').addEventListener('click', () => exportAnkiFile(store.cards, 'tsv'));
+    $('btnExportAnkiFiltered').addEventListener('click', () => exportAnkiFile(getFilteredCards(), 'csv'));
+    $('btnExportMarkdown').addEventListener('click', exportMarkdownNotes);
+
+    $('btnBackupJson').addEventListener('click', () => {
+      downloadTextFile(`DualStudio_Backup_${todayStr()}.json`, JSON.stringify(store, null, 2), 'application/json;charset=utf-8');
+      showToast('💾 全量 JSON 备份已下载');
+    });
+
+    $('btnRestoreJson').addEventListener('click', () => $('restoreFileInput').click());
+    $('restoreFileInput').addEventListener('change', e => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        try {
+          const imported = JSON.parse(ev.target.result);
+          if (!imported || !Array.isArray(imported.cards) || !Array.isArray(imported.drafts)) throw new Error('备份文件结构不匹配');
+          store = imported;
+          if (!store.corpusProgress || typeof store.corpusProgress !== 'object') store.corpusProgress = {};
+          if (!Array.isArray(store.customCorpus)) store.customCorpus = [];
+          if (!Array.isArray(store.errorLog)) store.errorLog = [];
+          saveStore();
+          renderActiveDraftToEditor();
+          syncIeltsSubView();
+          renderVault();
+          renderBmetHistory();
+          showToast('✅ 已成功恢复全站备份数据！');
+        } catch (err) { showToast('❌ 恢复失败：' + err.message); }
+      };
+      reader.readAsText(f);
+      e.target.value = '';
+    });
+
+    /* ---- BCIT BMET Dual Sub-Modes Events ---- */
+    document.querySelectorAll('.bmet-sub-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sub = btn.dataset.bsub;
+        ui.bmetSubMode = sub;
+        document.querySelectorAll('.bmet-sub-btn').forEach(b => b.classList.toggle('active', b === btn));
+        $('bmetSubLexicon').classList.toggle('active', sub === 'lexicon');
+        $('bmetSubComm').classList.toggle('active', sub === 'comm');
+      });
+    });
+
+    $('bmetDisciplineSelect').addEventListener('change', syncBmetTrackChips);
+
+    $('bmetDynamicChips').addEventListener('click', e => {
+      const chip = e.target.closest('[data-bmet-try]');
+      if (!chip) return;
+      $('bmetQueryInput').value = chip.dataset.bmetTry;
+      $('bmetQueryInput').focus();
+    });
+
+    $('btnRunBmet').addEventListener('click', () => {
+      const q = $('bmetQueryInput').value.trim();
+      if (!q) { showToast('请输入要查询的专业缩写、医学词或教材原句'); $('bmetQueryInput').focus(); return; }
+      const discipline = $('bmetDisciplineSelect').value;
+      const promptText = Prompts.buildBmetPrompt({ discipline, query: q });
+
+      runAiWorkflow({
+        title: 'BCIT BMET 术语与词根精析',
+        promptText, imageDataUrl: '',
+        loadingEl: $('bmetLoadingBox'), loadingTextEl: null, loadingMsg: '',
+        onSuccess: parsed => {
+          store.bmetHistory = store.bmetHistory || [];
+          store.bmetHistory = store.bmetHistory.filter(h => h.term_en !== parsed.term_en);
+          store.bmetHistory.unshift(parsed);
+          if (store.bmetHistory.length > 30) store.bmetHistory.length = 30;
+          saveStore();
+          renderBmetResult(parsed);
+          renderBmetHistory();
+          showToast('🔬 专业词条解析完成');
+        }
+      });
+    });
+
+    $('btnLoadDemoBmet').addEventListener('click', () => {
+      $('bmetQueryInput').value = 'CMRR';
+      renderBmetResult(Prompts.DEMO_DATA.bmet_cmrr);
+      pulseDoodleBump();
+      showToast('👀 已展示 BCIT 临床工程 CMRR 解析示例');
+    });
+
+    $('bmetHistoryList').addEventListener('click', e => {
+      const item = e.target.closest('[data-bmet-hist]');
+      if (!item) return;
+      const rec = store.bmetHistory[Number(item.dataset.bmetHist)];
+      if (rec) renderBmetResult(rec);
+    });
+
+    $('btnRunComm').addEventListener('click', () => {
+      const raw = $('commRawInput').value.trim();
+      if (!raw) { showToast('请先输入你的维修记录或实验报告草稿（支持中英混合）'); $('commRawInput').focus(); return; }
+      const docType = $('commDocTypeSelect').value;
+      const promptText = Prompts.buildCommPrompt({ docType, rawText: raw });
+
+      runAiWorkflow({
+        title: 'COMM 1178 实验报告 / 医院维修工单精修',
+        promptText, imageDataUrl: '',
+        loadingEl: $('commLoadingBox'), loadingTextEl: null, loadingMsg: '',
+        onSuccess: parsed => {
+          renderCommResult(parsed);
+          showToast('🔧 已生成标准工程文本！');
+        }
+      });
+    });
+
+    $('btnLoadDemoComm').addEventListener('click', () => {
+      $('commRawInput').value = Prompts.DEMO_DATA.comm_demo_raw;
+      renderCommResult(Prompts.DEMO_DATA.comm_demo_res);
+      pulseDoodleBump();
+      showToast('👀 已载入温哥华医院 ICU 监护仪排障工单规范化示例');
+    });
+
+    /* ---- API Settings & No-Key Workbench ---- */
+    function populateGeminiModelSelect(selectedModel) {
+      const sel = $('geminiModelSelect');
+      const customInp = $('geminiCustomModelInput');
+      if (!sel) return;
+      const cleanTarget = String(selectedModel || 'gemini-3.5-flash-lite').replace(/^models\//i, '').trim() || 'gemini-3.5-flash-lite';
+      const hasOption = Array.from(sel.options).some(opt => opt.value === cleanTarget && opt.value !== 'custom');
+      if (hasOption) {
+        sel.value = cleanTarget;
+        if (customInp) {
+          customInp.classList.add('hidden');
+          customInp.value = '';
+        }
+      } else {
+        sel.value = 'custom';
+        if (customInp) {
+          customInp.classList.remove('hidden');
+          customInp.value = cleanTarget;
+        }
+      }
+    }
+
+    $('btnOpenApiSettings').addEventListener('click', () => {
+      document.querySelectorAll('input[name="aiChannelMode"]').forEach(r => { r.checked = r.value === aiCfg.channelMode; });
+      $('apiProviderSelect').value = aiCfg.provider;
+      $('geminiApiKeyInput').value = aiCfg.geminiKey;
+      populateGeminiModelSelect(aiCfg.geminiModel || 'gemini-3.5-flash-lite');
+      $('openaiBaseUrlInput').value = aiCfg.openaiBaseUrl;
+      $('openaiApiKeyInput').value = aiCfg.openaiKey;
+      $('openaiModelInput').value = aiCfg.openaiModel;
+      $('apiTestStatus').textContent = '';
+      syncApiFieldsVisibility();
+      openModal('apiModal');
+    });
+
+    if ($('geminiModelSelect')) {
+      $('geminiModelSelect').addEventListener('change', () => {
+        const isCustom = $('geminiModelSelect').value === 'custom';
+        if ($('geminiCustomModelInput')) {
+          $('geminiCustomModelInput').classList.toggle('hidden', !isCustom);
+          if (isCustom) $('geminiCustomModelInput').focus();
+        }
+      });
+    }
+
+    if ($('btnFetchGeminiModels')) {
+      $('btnFetchGeminiModels').addEventListener('click', async () => {
+        const key = ($('geminiApiKeyInput').value || '').trim();
+        const statusEl = $('apiTestStatus');
+        if (!key) {
+          showToast('请先在上方粘贴你的 Gemini API Key');
+          $('geminiApiKeyInput').focus();
+          return;
+        }
+        statusEl.textContent = '正在向 Google 查询该 Key 可用的最新模型...';
+        statusEl.style.color = 'var(--ink-secondary)';
+        try {
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          const models = (data.models || [])
+            .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+            .map(m => String(m.name || '').replace(/^models\//, ''))
+            .filter(name => /^gemini-/i.test(name) && !RETIRED_GEMINI_MODELS.has(name));
+
+          if (!models.length) throw new Error('未查询到支持 generateContent 的模型');
+          // 优先把 flash-lite / flash 排在前面
+          models.sort((a, b) => {
+            const score = s => (s.includes('3.5-flash-lite') ? 0 : (s.includes('flash-lite') ? 1 : (s.includes('3.5-flash') ? 2 : (s.includes('flash') ? 3 : 4))));
+            return score(a) - score(b);
+          });
+
+          const sel = $('geminiModelSelect');
+          const prevVal = sel.value === 'custom' ? ($('geminiCustomModelInput')?.value || '').trim() : sel.value;
+          sel.innerHTML = models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('') +
+            `<option value="custom">✍️ 自定义输入模型 ID...</option>`;
+          const pick = models.includes(prevVal) ? prevVal : models[0];
+          populateGeminiModelSelect(pick);
+          statusEl.textContent = `✅ 已同步 ${models.length} 个可用模型，默认选中 ${pick}`;
+          statusEl.style.color = 'var(--teal)';
+        } catch (err) {
+          statusEl.textContent = '❌ 拉取模型列表失败：' + err.message;
+          statusEl.style.color = 'var(--danger)';
+        }
+      });
+    }
+
+    document.querySelectorAll('input[name="aiChannelMode"]').forEach(r => { r.addEventListener('change', syncApiFieldsVisibility); });
+    $('apiProviderSelect').addEventListener('change', syncApiFieldsVisibility);
+
+    $('btnTestApi').addEventListener('click', async () => {
+      const statusEl = $('apiTestStatus');
+      statusEl.textContent = '正在测试连接...';
+      statusEl.style.color = 'var(--ink-secondary)';
+      syncTempFormToConfig();
+      try {
+        const res = await callDirectApi('Return strictly valid JSON: {"ok": true, "msg": "connected"}', '');
+        if (res) {
+          saveConfig();
+          updateChannelBadge();
+          populateGeminiModelSelect(aiCfg.geminiModel);
+          statusEl.textContent = `✅ 连接成功并已自动保存（当前模型：${aiCfg.geminiModel}）！`;
+          statusEl.style.color = 'var(--teal)';
+        }
+      } catch (err) {
+        statusEl.textContent = '❌ ' + err.message;
+        statusEl.style.color = 'var(--danger)';
+      }
+    });
+
+    if ($('btnJumpFixApiFromNoKey')) {
+      $('btnJumpFixApiFromNoKey').addEventListener('click', () => {
+        closeModal('noKeyModal');
+        $('btnOpenApiSettings').click();
+      });
+    }
+
+    $('btnSaveApiSettings').addEventListener('click', () => {
+      syncTempFormToConfig();
+      saveConfig();
+      updateChannelBadge();
+      closeModal('apiModal');
+      showToast('⚙️ AI 通道设置已保存');
+    });
+
+    $('btnCopyPromptText').addEventListener('click', async () => {
+      const text = $('noKeyPromptOutput').value;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('📋 指令已复制！现在去 Gemini 网页版粘贴提问即可');
+      } catch (_) {
+        $('noKeyPromptOutput').select();
+        document.execCommand('copy');
+        showToast('📋 指令已复制！');
+      }
+    });
+
+    $('btnCopyT1ImgToClip').addEventListener('click', async () => {
+      const d = getActiveDraft();
+      if (!d.imageDataUrl) return;
+      try {
+        const img = new Image();
+        img.src = d.imageDataUrl;
+        await new Promise(res => { img.onload = res; });
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width; canvas.height = img.height;
+        canvas.getContext('2d').drawImage(img, 0, 0);
+        const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showToast('📸 图表图片已复制到剪贴板，可直接粘贴到网页版 AI！');
+      } catch (_) {
+        showToast('当前浏览器限制剪贴板写图，可直接用截图键或拖拽原图上传到网页版 AI');
+      }
+    });
+
+    $('btnParseNoKeyResponse').addEventListener('click', () => {
+      const raw = $('noKeyResponseInput').value;
+      const errBox = $('noKeyParseError');
+      try {
+        const parsed = Prompts.parseAiJson(raw);
+        errBox.classList.add('hidden');
+        closeModal('noKeyModal');
+        if (typeof ui.pendingNoKeyCallback === 'function') ui.pendingNoKeyCallback(parsed);
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove('hidden');
+      }
+    });
+
+    document.querySelectorAll('[data-close-modal]').forEach(btn => {
+      btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+    });
+    document.querySelectorAll('.modal-backdrop').forEach(bd => {
+      bd.addEventListener('click', e => { if (e.target === bd) bd.classList.add('hidden'); });
+    });
+  }
+
+  function syncApiFieldsVisibility() {
+    const selectedMode = document.querySelector('input[name="aiChannelMode"]:checked')?.value || 'nokey';
+    $('apiConfigFields').style.opacity = selectedMode === 'api' ? '1' : '0.55';
+    const prov = $('apiProviderSelect').value;
+    $('geminiFieldsGroup').classList.toggle('hidden', prov !== 'gemini');
+    $('openaiFieldsGroup').classList.toggle('hidden', prov !== 'openai');
+  }
+
+  function syncTempFormToConfig() {
+    aiCfg.channelMode = document.querySelector('input[name="aiChannelMode"]:checked')?.value || 'nokey';
+    aiCfg.provider = $('apiProviderSelect').value;
+    aiCfg.geminiKey = $('geminiApiKeyInput').value.trim();
+    const selVal = $('geminiModelSelect').value;
+    const customVal = ($('geminiCustomModelInput')?.value || '').replace(/^models\//i, '').trim();
+    aiCfg.geminiModel = (selVal === 'custom' ? customVal : selVal) || 'gemini-3.5-flash-lite';
+    aiCfg.openaiBaseUrl = $('openaiBaseUrlInput').value.trim();
+    aiCfg.openaiKey = $('openaiApiKeyInput').value.trim();
+    aiCfg.openaiModel = $('openaiModelInput').value.trim();
+  }
+
+  function openCardModal(card) {
+    if (card) {
+      $('cardModalHeading').textContent = '✏️ 编辑沉淀卡片';
+      $('editCardId').value = card.id;
+      $('editCardSource').value = card.source || 'ielts-writing';
+      $('editCardTag').value = card.tag || '';
+      $('editCardTerm').value = card.term || '';
+      $('editCardZh').value = card.zh || '';
+      $('editCardNote').value = card.note || '';
+      $('editCardExample').value = card.example || '';
+      $('editCardFr').value = card.fr || '';
+      $('editCardMySentence').value = card.mySentence || '';
+    } else {
+      $('cardModalHeading').textContent = '➕ 手动添加沉淀卡片';
+      $('editCardId').value = '';
+      $('editCardSource').value = store.activeMode === 'bmet' ? 'bmet' : 'ielts-writing';
+      $('editCardTag').value = '';
+      $('editCardTerm').value = '';
+      $('editCardZh').value = '';
+      $('editCardNote').value = '';
+      $('editCardExample').value = '';
+      $('editCardFr').value = '';
+      $('editCardMySentence').value = '';
+    }
+    openModal('cardEditModal');
+  }
+
+  /* ================= 11. Bootstrap ================= */
+  function init() {
+    applyTheme(atmos.theme || 'obsidian');
+    applyFrostSetting();
+    initBmetTracksSelector();
+    initAtmosCanvasEngine();
+    renderWeatherBadgesAndSyncScene();
+    refreshAllWeather(false);
+    setInterval(() => refreshAllWeather(false), 30 * 60 * 1000);
+
+    backfillExistingErrorsToLog();
+    const bootstrappedFromHash = checkUrlHashSyncLogin();
+    updateChannelBadge();
+    updateCloudSyncBadge();
+    updateVaultBadge();
+    updateCorpusBadges();
+    updateErrorLogBadge();
+    bindEvents();
+    renderActiveDraftToEditor();
+    syncIeltsSubView();
+    renderBmetHistory();
+
+    if (!bootstrappedFromHash && syncCfg.enabled && syncCfg.githubToken) {
+      cloudState.lastPullCheckTs = Date.now();
+      ensureOrSyncGist('pull');
+    }
+
+    const targetMode = (store.activeMode && store.activeMode !== 'vault') ? store.activeMode : 'ielts';
+    store.activeMode = targetMode;
+    document.querySelectorAll('.mode-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mode === targetMode);
+    });
+    document.querySelectorAll('.workspace-view').forEach(v => {
+      v.classList.toggle('active', v.id === 'view-' + targetMode);
+    });
+    if (targetMode === 'vault') renderVault();
+
+    setDoodleState('entering', '❄️ 欢迎回来 · 正在展开研习台');
+    setTimeout(() => { restoreModeDoodle(); }, 1350);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
