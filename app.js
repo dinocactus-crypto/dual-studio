@@ -1549,10 +1549,17 @@
     }
   }
 
+  function cleanApiKeyString(raw) {
+    return String(raw || '').replace(/[\s"'`]/g, '').trim();
+  }
+
   async function callDirectApi(promptText, imageDataUrl) {
     if (aiCfg.provider === 'gemini') {
-      const key = aiCfg.geminiKey.trim();
+      const key = cleanApiKeyString(aiCfg.geminiKey);
       if (!key) throw new Error('尚未填写 Gemini API Key');
+      if (/^(ghp_|github_pat_)/i.test(key)) {
+        throw new Error('当前框里填的是 GitHub 的 ghp_ 同步密钥，请换成 Google AI Studio 里 AIzaSy 开头的 Gemini Key');
+      }
       let model = String(aiCfg.geminiModel || 'gemini-3.5-flash-lite').replace(/^models\//i, '').trim();
       if (!model || RETIRED_GEMINI_MODELS.has(model)) model = 'gemini-3.5-flash-lite';
 
@@ -1820,10 +1827,7 @@
         errorLog: store.errorLog || []
       }
     };
-
-    if (syncCfg.syncAiKey !== false) {
-      payload.aiCfg = Object.assign({}, aiCfg);
-    }
+    // 重要安全策略：绝不把 AIzaSy... 等 API Key 写入 GitHub Gist，防止触发 GitHub Secret Scanning 导致 Google 自动把 Key 作废！
     return payload;
   }
 
@@ -1928,19 +1932,6 @@
       store.activeDraftId = store.drafts[0].id;
     }
 
-    // 5. 同步加密的 Gemini API Key 配置（让手机免输 Key 直接自动打分）
-    if (syncCfg.syncAiKey !== false && remotePayload.aiCfg) {
-      const rAi = remotePayload.aiCfg;
-      const localHasKey = Boolean((aiCfg.geminiKey || '').trim() || (aiCfg.openaiKey || '').trim());
-      const remoteHasKey = Boolean((rAi.geminiKey || '').trim() || (rAi.openaiKey || '').trim());
-      if ((!localHasKey && remoteHasKey) || ((rAi._updatedAt || 0) > (aiCfg._updatedAt || 0) && remoteHasKey)) {
-        aiCfg = Object.assign(defaultConfig(), rAi);
-        saveConfig(true);
-        updateChannelBadge();
-        changed = true;
-      }
-    }
-
     store._updatedAt = Math.max(store._updatedAt || 0, rs._updatedAt || 0);
     if (changed) {
       saveStore(true);
@@ -1969,11 +1960,6 @@
     });
     if (!store.drafts.some(d => d.id === store.activeDraftId) && store.drafts[0]) {
       store.activeDraftId = store.drafts[0].id;
-    }
-    if (syncCfg.syncAiKey !== false && remotePayload.aiCfg) {
-      aiCfg = Object.assign(defaultConfig(), remotePayload.aiCfg);
-      saveConfig(true);
-      updateChannelBadge();
     }
     saveStore(true);
     renderActiveDraftToEditor();
@@ -4362,13 +4348,12 @@
         $('syncGithubTokenInput').value = syncCfg.githubToken || '';
         $('syncGistIdInput').value = syncCfg.gistId || '';
         $('syncPagesUrlInput').value = syncCfg.pagesUrl || (window.location.protocol.startsWith('http') ? (window.location.origin + window.location.pathname) : '');
-        $('syncIncludeAiKeyChk').checked = syncCfg.syncAiKey !== false;
         const st = $('cloudSyncModalStatus');
         if (st) {
           st.style.color = 'var(--ink-secondary)';
           st.textContent = syncCfg.enabled && syncCfg.gistId
             ? `✅ 当前双向云同步开启中（云端库 ID：${syncCfg.gistId}）`
-            : '粘贴 GitHub Token 后点「⚡ 连接并立即双向同步」即可自动建库同步。';
+            : '粘贴 GitHub Token 后点「⚡ 连接并双向合并同步」即可自动建库同步。';
         }
         openModal('cloudSyncModal');
       });
@@ -4388,7 +4373,7 @@
         syncCfg.githubToken = tok;
         syncCfg.gistId = extracted.gistId || ($('syncGistIdInput').value || '').trim();
         syncCfg.pagesUrl = ($('syncPagesUrlInput').value || '').trim();
-        syncCfg.syncAiKey = Boolean($('syncIncludeAiKeyChk').checked);
+        syncCfg.syncAiKey = false;
         syncCfg.enabled = true;
         saveSyncConfig();
         if (st) {
@@ -4450,7 +4435,7 @@
         syncCfg.githubToken = tok;
         if (extracted.gistId) syncCfg.gistId = extracted.gistId;
         else if (($('syncGistIdInput').value || '').trim()) syncCfg.gistId = $('syncGistIdInput').value.trim();
-        syncCfg.syncAiKey = Boolean($('syncIncludeAiKeyChk').checked);
+        syncCfg.syncAiKey = false;
         syncCfg.enabled = true;
         saveSyncConfig();
 
@@ -4474,7 +4459,7 @@
         syncCfg.githubToken = tok;
         if (extracted.gistId) syncCfg.gistId = extracted.gistId;
         else if (($('syncGistIdInput').value || '').trim()) syncCfg.gistId = $('syncGistIdInput').value.trim();
-        syncCfg.syncAiKey = Boolean($('syncIncludeAiKeyChk').checked);
+        syncCfg.syncAiKey = false;
         syncCfg.enabled = true;
         saveSyncConfig();
 
@@ -4908,6 +4893,16 @@
       openModal('apiModal');
     });
 
+    if ($('btnToggleShowGeminiKey')) {
+      $('btnToggleShowGeminiKey').addEventListener('click', () => {
+        const inp = $('geminiApiKeyInput');
+        if (!inp) return;
+        const willShow = inp.type === 'password';
+        inp.type = willShow ? 'text' : 'password';
+        $('btnToggleShowGeminiKey').textContent = willShow ? '🙈 隐藏明文' : '👁️ 查看明文';
+      });
+    }
+
     if ($('geminiModelSelect')) {
       $('geminiModelSelect').addEventListener('change', () => {
         const isCustom = $('geminiModelSelect').value === 'custom';
@@ -5061,7 +5056,8 @@
   function syncTempFormToConfig() {
     aiCfg.channelMode = document.querySelector('input[name="aiChannelMode"]:checked')?.value || 'nokey';
     aiCfg.provider = $('apiProviderSelect').value;
-    aiCfg.geminiKey = $('geminiApiKeyInput').value.trim();
+    aiCfg.geminiKey = cleanApiKeyString($('geminiApiKeyInput').value);
+    $('geminiApiKeyInput').value = aiCfg.geminiKey;
     const selVal = $('geminiModelSelect').value;
     const customVal = ($('geminiCustomModelInput')?.value || '').replace(/^models\//i, '').trim();
     aiCfg.geminiModel = (selVal === 'custom' ? customVal : selVal) || 'gemini-3.5-flash-lite';
