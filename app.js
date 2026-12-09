@@ -1632,8 +1632,39 @@
     return changed;
   }
 
+  function overwriteLocalWithRemote(remotePayload) {
+    if (!remotePayload || !remotePayload.store) return false;
+    const rs = remotePayload.store;
+    store = Object.assign(loadStore(), {
+      _updatedAt: rs._updatedAt || Date.now(),
+      activeMode: (rs.activeMode && rs.activeMode !== 'vault') ? rs.activeMode : 'ielts',
+      ieltsSubView: ['writing', 'corpus', 'errlog'].includes(rs.ieltsSubView) ? rs.ieltsSubView : 'writing',
+      activeDraftId: rs.activeDraftId || '',
+      drafts: (Array.isArray(rs.drafts) && rs.drafts.length) ? rs.drafts : [createBlankDraft('t2')],
+      cards: Array.isArray(rs.cards) ? rs.cards : [],
+      bmetHistory: Array.isArray(rs.bmetHistory) ? rs.bmetHistory : [],
+      corpusProgress: (rs.corpusProgress && typeof rs.corpusProgress === 'object') ? rs.corpusProgress : {},
+      customCorpus: Array.isArray(rs.customCorpus) ? rs.customCorpus : [],
+      errorLog: Array.isArray(rs.errorLog) ? rs.errorLog : [],
+      _errLogBackfilled: true
+    });
+    if (!store.drafts.some(d => d.id === store.activeDraftId) && store.drafts[0]) {
+      store.activeDraftId = store.drafts[0].id;
+    }
+    if (syncCfg.syncAiKey !== false && remotePayload.aiCfg) {
+      aiCfg = Object.assign(defaultConfig(), remotePayload.aiCfg);
+      saveConfig(true);
+      updateChannelBadge();
+    }
+    saveStore(true);
+    renderActiveDraftToEditor();
+    syncIeltsSubView();
+    renderBmetHistory();
+    return true;
+  }
+
   async function ensureOrSyncGist(mode) {
-    // mode: 'pull' | 'push' | 'both'
+    // mode: 'pull' | 'push' | 'both' | 'force-push' | 'force-pull'
     if (!syncCfg.enabled || !syncCfg.githubToken.trim()) return;
     if (cloudState.inFlight) {
       if (mode === 'push') cloudState.pendingPushAfterFlight = true;
@@ -1681,8 +1712,8 @@
         }
       }
 
-      // 拉取云端最新数据并做无损合并
-      if (mode === 'pull' || mode === 'both') {
+      // 拉取云端最新数据（force-pull 为 100% 镜像覆盖本机；pull/both 为无损合并）
+      if (mode === 'pull' || mode === 'both' || mode === 'force-pull') {
         const getResp = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncCfg.gistId.trim())}`, {
           headers,
           cache: 'no-store'
@@ -1691,15 +1722,25 @@
         const gistData = await getResp.json();
         const rawContent = gistData?.files?.[GIST_FILENAME]?.content;
         if (rawContent) {
-          try {
-            const remoteObj = JSON.parse(rawContent);
+          const remoteObj = JSON.parse(rawContent);
+          if (mode === 'force-pull') {
+            overwriteLocalWithRemote(remoteObj);
+          } else {
             mergeRemoteIntoLocal(remoteObj);
-          } catch (_) {}
+          }
         }
       }
 
-      // 推送合并后的最新数据回云端
-      if (mode === 'push' || mode === 'both') {
+      // 推送数据回云端（force-push 直接用本机当前状态 100% 覆盖云端！）
+      if (mode === 'push' || mode === 'both' || mode === 'force-push') {
+        if (mode === 'force-push') {
+          const nowTs = Date.now();
+          store._updatedAt = nowTs;
+          Object.keys(store.corpusProgress || {}).forEach(k => {
+            if (store.corpusProgress[k]) store.corpusProgress[k].updatedAt = nowTs;
+          });
+          saveStore(true);
+        }
         const patchResp = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncCfg.gistId.trim())}`, {
           method: 'PATCH',
           headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
@@ -1739,6 +1780,22 @@
     }, 1100);
   }
 
+  function parseSyncInputOrMagicLink(rawInput) {
+    const val = String(rawInput || '').trim();
+    const idx = val.indexOf('#sync=');
+    if (idx !== -1) {
+      try {
+        const encoded = val.slice(idx + 6).trim();
+        const jsonStr = decodeURIComponent(escape(atob(encoded)));
+        const parsed = JSON.parse(jsonStr);
+        if (parsed && parsed.t) {
+          return { token: String(parsed.t).trim(), gistId: String(parsed.g || '').trim() };
+        }
+      } catch (_) {}
+    }
+    return { token: val, gistId: '' };
+  }
+
   function checkUrlHashSyncLogin() {
     const hash = window.location.hash || '';
     if (!hash.startsWith('#sync=')) return false;
@@ -1754,11 +1811,14 @@
           syncCfg.pagesUrl = window.location.origin + window.location.pathname;
         }
         saveSyncConfig();
-        // 立即擦除地址栏里的 #sync=...，保护密钥不留在地址栏历史
-        history.replaceState(null, '', window.location.pathname + window.location.search);
+        // 注意：如果在微信内置浏览器里打开，不要擦除 #sync=，否则点「在 Safari/默认浏览器打开」时尾巴会被微信丢掉！
+        const isWeChat = /MicroMessenger/i.test(navigator.userAgent || '');
+        if (!isWeChat) {
+          history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
         setTimeout(() => {
-          showToast('📱 手机专属云同步已自动激活！正在拉取你的最新语块进度...');
-          ensureOrSyncGist('pull');
+          showToast('📱 手机专属云同步已自动激活！正在同步你的全量数据...');
+          ensureOrSyncGist('force-pull');
         }, 250);
         return true;
       }
@@ -3981,15 +4041,17 @@
 
     if ($('btnEnableAndSyncNow')) {
       $('btnEnableAndSyncNow').addEventListener('click', async () => {
-        const tok = ($('syncGithubTokenInput').value || '').trim();
+        const extracted = parseSyncInputOrMagicLink($('syncGithubTokenInput').value);
+        const tok = extracted.token;
         const st = $('cloudSyncModalStatus');
         if (!tok) {
-          showToast('请先粘贴 ghp_... 开头的 GitHub Token');
+          showToast('请先粘贴 ghp_... 开头的 GitHub Token（或直接粘贴专属登录链接）');
           $('syncGithubTokenInput').focus();
           return;
         }
+        $('syncGithubTokenInput').value = tok;
         syncCfg.githubToken = tok;
-        syncCfg.gistId = ($('syncGistIdInput').value || '').trim();
+        syncCfg.gistId = extracted.gistId || ($('syncGistIdInput').value || '').trim();
         syncCfg.pagesUrl = ($('syncPagesUrlInput').value || '').trim();
         syncCfg.syncAiKey = Boolean($('syncIncludeAiKeyChk').checked);
         syncCfg.enabled = true;
@@ -4042,6 +4104,54 @@
         navigator.clipboard.writeText(link).then(() => {
           showToast('📱 已复制手机专属免密登录链接！发到自己微信点开即自动绑定同步');
         }).catch(() => {});
+      });
+    }
+
+    if ($('btnForcePushCloud')) {
+      $('btnForcePushCloud').addEventListener('click', async () => {
+        const extracted = parseSyncInputOrMagicLink($('syncGithubTokenInput').value);
+        const tok = extracted.token || syncCfg.githubToken;
+        if (!tok) { showToast('请先填写 GitHub Token'); return; }
+        syncCfg.githubToken = tok;
+        if (extracted.gistId) syncCfg.gistId = extracted.gistId;
+        else if (($('syncGistIdInput').value || '').trim()) syncCfg.gistId = $('syncGistIdInput').value.trim();
+        syncCfg.syncAiKey = Boolean($('syncIncludeAiKeyChk').checked);
+        syncCfg.enabled = true;
+        saveSyncConfig();
+
+        const st = $('cloudSyncModalStatus');
+        if (st) { st.style.color = 'var(--ink-secondary)'; st.textContent = '⬆️ 正在以当前页面数据 100% 覆盖上传到云端...'; }
+        await ensureOrSyncGist('force-push');
+        $('syncGistIdInput').value = syncCfg.gistId || '';
+        if (st && !st.textContent.startsWith('❌')) {
+          st.style.color = 'var(--teal)';
+          st.textContent = '✅ 已把当前页面的数据设为唯一标准并覆盖云端！现在去另一台设备点「⬇️ 从云端拉取覆盖当前端」（或重新打开专属链接）就完全一致了。';
+          showToast('⬆️ 已以当前端为准覆盖云端！');
+        }
+      });
+    }
+
+    if ($('btnForcePullCloud')) {
+      $('btnForcePullCloud').addEventListener('click', async () => {
+        const extracted = parseSyncInputOrMagicLink($('syncGithubTokenInput').value);
+        const tok = extracted.token || syncCfg.githubToken;
+        if (!tok) { showToast('请先填写 GitHub Token（或把专属登录链接直接粘到第一个框）'); return; }
+        syncCfg.githubToken = tok;
+        if (extracted.gistId) syncCfg.gistId = extracted.gistId;
+        else if (($('syncGistIdInput').value || '').trim()) syncCfg.gistId = $('syncGistIdInput').value.trim();
+        syncCfg.syncAiKey = Boolean($('syncIncludeAiKeyChk').checked);
+        syncCfg.enabled = true;
+        saveSyncConfig();
+
+        const st = $('cloudSyncModalStatus');
+        if (st) { st.style.color = 'var(--ink-secondary)'; st.textContent = '⬇️ 正在从云端拉取标准数据并 100% 覆盖本机...'; }
+        await ensureOrSyncGist('force-pull');
+        $('syncGistIdInput').value = syncCfg.gistId || '';
+        if (st && !st.textContent.startsWith('❌')) {
+          st.style.color = 'var(--teal)';
+          st.textContent = '✅ 已从云端 100% 同步覆盖到当前设备，两端数据现已完全一致！';
+          showToast('⬇️ 已同步为最新标准数据！');
+        }
       });
     }
 
