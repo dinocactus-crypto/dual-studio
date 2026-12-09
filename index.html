@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>DualStudio · 雅思精修工坊 &amp; BCIT BMET 工程库</title>
-  <link rel="stylesheet" href="styles.css?v=20261208h" />
+  <link rel="stylesheet" href="styles.css?v=20261208i" />
 </head>
 <body>
 
@@ -916,7 +916,7 @@
           <div class="muted-hint" id="weatherSyncStatus" style="margin-top:5px;"></div>
         </div>
 
-        <!-- 2. 输入框冰霜结晶动感开关 -->
+        <!-- 2. 输入框冰霜结晶动感与积雪开关 -->
         <div class="form-row" style="margin-top:14px;">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
             <div>
@@ -924,6 +924,13 @@
               <div class="muted-hint">输入框四周浮现流光冰晶花纹，打字时轻颤散落细微冰屑</div>
             </div>
             <button type="button" class="scene-pill active" id="btnToggleFrost">🧊 霜冻开启中</button>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:10px; padding-top:10px; border-top:1px dashed var(--border);">
+            <div>
+              <label class="field-label" style="margin:0;">⛄ 飘雪落檐与窗台积雪（鼠标/手指滑过可拂落积雪）</label>
+              <div class="muted-hint">在飘雪天气下，雪花会慢慢堆积在卡片顶檐与屏幕底沿窗台上</div>
+            </div>
+            <button type="button" class="scene-pill active" id="btnToggleSnowAccum">⛄ 积雪开启中</button>
           </div>
         </div>
 
@@ -933,8 +940,8 @@
           <div class="scene-grid" id="sceneSelectorGrid">
             <button type="button" class="scene-pill" data-scene="auto">🔄 跟随真实天气</button>
             <button type="button" class="scene-pill" data-scene="rain">🌧️ 雨滴与窗雾氤氲</button>
-            <button type="button" class="scene-pill" data-scene="snow-gentle">❄️ 静谧微雪</button>
-            <button type="button" class="scene-pill" data-scene="snow-cozy">🌨️ 冬夜漫雪</button>
+            <button type="button" class="scene-pill" data-scene="snow-gentle">❄️ 静谧微雪 + 薄积雪</button>
+            <button type="button" class="scene-pill" data-scene="snow-cozy">🌨️ 冬夜漫雪 + 蓬松积雪</button>
             <button type="button" class="scene-pill" data-scene="sunny">☀️ 晴昼暖阳微尘</button>
             <button type="button" class="scene-pill" data-scene="starry">🌙 晴夜呼吸星芒</button>
             <button type="button" class="scene-pill" data-scene="off">◌ 纯净关闭</button>
@@ -1278,8 +1285,8 @@
     </div>
   </div>
 
-  <script src="corpus.js?v=20261208h"></script>
-  <script src="prompts.js?v=20261208h"></script>
-  <script src="app.js?v=20261208h"></script>
+  <script src="corpus.js?v=20261208i"></script>
+  <script src="prompts.js?v=20261208i"></script>
+  <script src="app.js?v=20261208i"></script>
 </body>
 </html>
