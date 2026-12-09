@@ -106,22 +106,33 @@
     return {
       theme: 'obsidian',
       frostOn: true,
+      snowAccumOn: true,
       cityId: 'surrey',
       cityName: 'Surrey',
       lat: CITY_PRESETS.surrey.lat,
       lon: CITY_PRESETS.surrey.lon,
-      sceneMode: 'auto',   // 'auto' | 'rain' | 'snow-gentle' | 'snow-cozy' | 'sunny' | 'starry' | 'off'
-      holidayMode: 'auto', // 'auto' | 'xmas' | 'newyear' | 'cny' | 'none'
+      sceneMode: 'snow-cozy', // 默认开启冬夜漫雪与积雪（可随时在窗景菜单切回 auto 真实天气）
+      holidayMode: 'auto',    // 'auto' | 'xmas' | 'newyear' | 'cny' | 'none'
       cachedLocalWeather: null,
       cachedPzhWeather: null,
-      lastWeatherFetchTs: 0
+      lastWeatherFetchTs: 0,
+      _snowAccumGiftV1: true
     };
   }
 
   function loadAtmos() {
     try {
       const raw = localStorage.getItem(ATMOS_KEY);
-      if (raw) return Object.assign(defaultAtmos(), JSON.parse(raw));
+      if (raw) {
+        const merged = Object.assign(defaultAtmos(), JSON.parse(raw));
+        if (!merged._snowAccumGiftV1) {
+          merged._snowAccumGiftV1 = true;
+          merged.snowAccumOn = true;
+          merged.sceneMode = 'snow-cozy';
+          try { localStorage.setItem(ATMOS_KEY, JSON.stringify(merged)); } catch (_) {}
+        }
+        return merged;
+      }
     } catch (_) {}
     return defaultAtmos();
   }
@@ -426,6 +437,12 @@
       btn.classList.toggle('active', on);
       btn.textContent = on ? '🧊 霜冻开启中' : '◌ 霜冻已关闭';
     }
+    const accumOn = atmos.snowAccumOn !== false;
+    const accumBtn = $('btnToggleSnowAccum');
+    if (accumBtn) {
+      accumBtn.classList.toggle('active', accumOn);
+      accumBtn.textContent = accumOn ? '⛄ 积雪开启中' : '◌ 积雪已关闭';
+    }
   }
 
   function renderWeatherBadgesAndSyncScene() {
@@ -578,7 +595,133 @@
       fx.mouseY = e.clientY;
       const norm = (e.clientX / Math.max(window.innerWidth, 1)) - 0.5;
       fx.targetWindX = norm * 0.45;
+      if (fx.brushSnowAtPoint) fx.brushSnowAtPoint(e.clientX, e.clientY);
     });
+
+    window.addEventListener('touchmove', e => {
+      const t = e.touches && e.touches[0];
+      if (!t) return;
+      fx.mouseX = t.clientX;
+      fx.mouseY = t.clientY;
+      if (fx.brushSnowAtPoint) fx.brushSnowAtPoint(t.clientX, t.clientY);
+    }, { passive: true });
+
+    /* ---- ⛄ 飘雪落檐 & 窗台积雪物理层 (Snow Accumulation Engine) ---- */
+    const BANK_BINS = 116;
+    const LEDGE_BINS = 32;
+    fx.snowBank = new Float32Array(BANK_BINS);
+    fx.snowLedges = [];
+    fx.lastLedgeScanTs = 0;
+    fx.hasAnySnowAccum = false;
+
+    function seedInitialSnowDusting() {
+      if (atmos.snowAccumOn === false) return;
+      const isSnowScene = fx.activeScene === 'snow-gentle' || fx.activeScene === 'snow-cozy';
+      if (!isSnowScene) return;
+      const baseH = fx.activeScene === 'snow-cozy' ? 4.2 : 2.5;
+      for (let i = 0; i < BANK_BINS; i++) {
+        if (fx.snowBank[i] < 1.2) {
+          fx.snowBank[i] = baseH + Math.sin(i * 0.28) * 1.4 + Math.cos(i * 0.11) * 1.1;
+        }
+      }
+      fx.hasAnySnowAccum = true;
+    }
+
+    function refreshSnowLedges(force) {
+      const now = Date.now();
+      if (!force && now - fx.lastLedgeScanTs < 700) return;
+      fx.lastLedgeScanTs = now;
+      const vh = window.innerHeight;
+      const vw = window.innerWidth;
+      const nodes = document.querySelectorAll('.workspace-view.active .subbar, .workspace-view.active .card-block');
+      const activeLedges = [];
+      nodes.forEach(el => {
+        if (el.offsetParent === null) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 110 || r.height < 36) return;
+        if (r.top < 46 || r.top > vh - 40) return;
+        if (r.right < 0 || r.left > vw) return;
+        if (!el._snowLedgeBins) {
+          el._snowLedgeBins = new Float32Array(LEDGE_BINS);
+          // 初次进入雪天时给卡片檐顶铺一层极薄的绒雪底子，随后随落雪慢慢长厚
+          if (atmos.snowAccumOn !== false && (fx.activeScene === 'snow-gentle' || fx.activeScene === 'snow-cozy')) {
+            for (let k = 0; k < LEDGE_BINS; k++) {
+              const edgeTaper = Math.sin((k / (LEDGE_BINS - 1)) * Math.PI);
+              el._snowLedgeBins[k] = (1.1 + Math.sin(k * 0.65) * 0.45) * edgeTaper;
+            }
+          }
+        }
+        activeLedges.push({
+          el,
+          left: r.left,
+          right: r.right,
+          width: r.width,
+          top: r.top,
+          bins: el._snowLedgeBins
+        });
+      });
+      fx.snowLedges = activeLedges;
+    }
+
+    window.addEventListener('scroll', () => refreshSnowLedges(true), { passive: true });
+
+    fx.brushSnowAtPoint = function (px, py) {
+      if (!fx.hasAnySnowAccum) return;
+      const w = Math.max(window.innerWidth, 1);
+      const h = window.innerHeight;
+      let brushed = 0;
+
+      // 1) 拂过底部窗台积雪坡
+      const bIdx = Math.floor((px / w) * BANK_BINS);
+      if (bIdx >= 0 && bIdx < BANK_BINS) {
+        const surfY = h - fx.snowBank[bIdx];
+        if (Math.abs(py - surfY) < 26 && fx.snowBank[bIdx] > 1.2) {
+          for (let d = -4; d <= 4; d++) {
+            const k = bIdx + d;
+            if (k >= 0 && k < BANK_BINS) {
+              const falloff = 1 - Math.abs(d) / 5;
+              const removed = fx.snowBank[k] * 0.48 * falloff;
+              fx.snowBank[k] = Math.max(0, fx.snowBank[k] - removed);
+              brushed += removed;
+            }
+          }
+        }
+      }
+
+      // 2) 拂过卡片顶檐积雪
+      for (let li = 0; li < fx.snowLedges.length; li++) {
+        const lg = fx.snowLedges[li];
+        if (px >= lg.left && px <= lg.right && Math.abs(py - lg.top) < 18) {
+          const lIdx = Math.floor(((px - lg.left) / lg.width) * LEDGE_BINS);
+          for (let d = -2; d <= 2; d++) {
+            const k = lIdx + d;
+            if (k >= 0 && k < LEDGE_BINS && lg.bins[k] > 0.6) {
+              const falloff = 1 - Math.abs(d) / 3;
+              brushed += lg.bins[k] * 0.55 * falloff;
+              lg.bins[k] *= (1 - 0.55 * falloff);
+            }
+          }
+        }
+      }
+
+      // 扬起细碎飞雪晶粒！
+      if (brushed > 1.3 && fx.frostCrystals.length < 70) {
+        const burstN = Math.min(3, Math.ceil(brushed * 0.5));
+        for (let s = 0; s < burstN; s++) {
+          fx.frostCrystals.push({
+            x: px + (Math.random() - 0.5) * 14,
+            y: py + (Math.random() - 0.5) * 6,
+            vx: (Math.random() - 0.5) * 2.1,
+            vy: -(0.8 + Math.random() * 1.6),
+            r: 1.8 + Math.random() * 1.7,
+            rot: Math.random() * Math.PI,
+            rotSpeed: (Math.random() - 0.5) * 0.08,
+            life: 0.95
+          });
+        }
+        ensureLoopRunning();
+      }
+    };
 
     function makeSnowFlake(randY) {
       const depth = Math.random();
@@ -793,6 +936,8 @@
       if (s === 'snow-gentle' || s === 'snow-cozy') {
         const count = s === 'snow-cozy' ? 102 : 48;
         for (let i = 0; i < count; i++) fx.snowFlakes.push(makeSnowFlake(true));
+        seedInitialSnowDusting();
+        refreshSnowLedges(true);
       } else if (s === 'rain') {
         for (let i = 0; i < 68; i++) fx.rainStreaks.push(makeRainStreak(true));
         for (let i = 0; i < 9; i++) fx.windowDrops.push(makeWindowDrop(true));
@@ -863,6 +1008,7 @@
       return (
         fx.activeScene !== 'off' ||
         fx.activeHoliday !== 'none' ||
+        fx.hasAnySnowAccum ||
         fx.sparks.length > 0 ||
         fx.frostCrystals.length > 0 ||
         fx.nyRockets.length > 0 ||
@@ -893,17 +1039,69 @@
 
       fx.windX += (fx.targetWindX - fx.windX) * 0.03;
 
-      // 1. SNOW
+      // 1. SNOW & ORGANIC ACCUMULATION ON CARD LEDGES + WINDOWSILL
+      const isSnowingNow = fx.activeScene === 'snow-gentle' || fx.activeScene === 'snow-cozy';
+      const accumEnabled = isSnowingNow && atmos.snowAccumOn !== false;
+      const maxBankH = fx.activeScene === 'snow-cozy' ? 22 : 13;
+      const maxLedgeH = fx.activeScene === 'snow-cozy' ? 8.8 : 5.5;
+
+      if (accumEnabled || fx.hasAnySnowAccum) {
+        refreshSnowLedges(false);
+      }
+
       for (let i = 0; i < fx.snowFlakes.length; i++) {
         const f = fx.snowFlakes[i];
+        const prevY = f.y;
         f.phase += f.swaySpeed;
         f.rot += f.rotSpeed;
         f.x += f.vx + Math.sin(f.phase) * f.swayAmp + fx.windX;
         f.y += f.vy;
 
-        if (f.y > h + 14) { f.y = -10; f.x = Math.random() * w; }
         if (f.x > w + 14) f.x = -10;
         if (f.x < -14) f.x = w + 10;
+
+        let settled = false;
+        if (accumEnabled && f.x >= 0 && f.x <= w) {
+          // A) 落到可见卡片的顶檐（约 36% 雪花停驻在卡片沿上，其余继续飘落到下方）
+          for (let li = 0; li < fx.snowLedges.length; li++) {
+            const lg = fx.snowLedges[li];
+            if (f.x > lg.left + 12 && f.x < lg.right - 12) {
+              const lIdx = Math.min(LEDGE_BINS - 1, Math.max(0, Math.floor(((f.x - lg.left) / lg.width) * LEDGE_BINS)));
+              const curCap = lg.bins[lIdx];
+              const hitY = lg.top - curCap * 0.55;
+              if (prevY <= hitY && f.y >= hitY && Math.random() < 0.36) {
+                const edgeTaper = Math.sin(((lIdx + 0.5) / LEDGE_BINS) * Math.PI);
+                const add = (0.16 + f.r * 0.085) * edgeTaper;
+                lg.bins[lIdx] = Math.min(maxLedgeH * edgeTaper, curCap + add);
+                if (lIdx > 0) lg.bins[lIdx - 1] = Math.min(maxLedgeH, lg.bins[lIdx - 1] + add * 0.45);
+                if (lIdx < LEDGE_BINS - 1) lg.bins[lIdx + 1] = Math.min(maxLedgeH, lg.bins[lIdx + 1] + add * 0.45);
+                fx.hasAnySnowAccum = true;
+                settled = true;
+                break;
+              }
+            }
+          }
+
+          // B) 落到屏幕最底沿窗台积雪坡
+          if (!settled) {
+            const bIdx = Math.min(BANK_BINS - 1, Math.max(0, Math.floor((f.x / Math.max(w, 1)) * BANK_BINS)));
+            const surfY = h - Math.max(1, fx.snowBank[bIdx] * 0.72);
+            if (f.y >= surfY) {
+              const add = 0.22 + f.r * 0.12;
+              fx.snowBank[bIdx] = Math.min(maxBankH, fx.snowBank[bIdx] + add);
+              if (bIdx > 0) fx.snowBank[bIdx - 1] = Math.min(maxBankH, fx.snowBank[bIdx - 1] + add * 0.55);
+              if (bIdx < BANK_BINS - 1) fx.snowBank[bIdx + 1] = Math.min(maxBankH, fx.snowBank[bIdx + 1] + add * 0.55);
+              fx.hasAnySnowAccum = true;
+              settled = true;
+            }
+          }
+        }
+
+        if (settled || f.y > h + 14) {
+          f.y = -10 - Math.random() * 22;
+          f.x = Math.random() * w;
+          continue;
+        }
 
         if (f.isCrystal) {
           drawCrystal(f.x, f.y, f.r, f.rot, fx.snowRgb, f.alpha);
@@ -912,6 +1110,127 @@
           ctx.fillStyle = `rgba(${fx.snowRgb}, ${f.alpha})`;
           ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
           ctx.fill();
+        }
+      }
+
+      // 1B. 渲染与柔化（或晴雨天自然消融）卡片顶檐积雪 + 屏幕底沿窗台雪坡
+      if (fx.hasAnySnowAccum) {
+        let maxRemain = 0;
+
+        // 柔化 & 渲染每一张可见卡片顶檐的蓬松积雪带
+        for (let li = 0; li < fx.snowLedges.length; li++) {
+          const lg = fx.snowLedges[li];
+          const bins = lg.bins;
+          let ledgePeak = 0;
+          for (let k = 0; k < LEDGE_BINS; k++) {
+            if (!accumEnabled) {
+              bins[k] *= 0.955;
+              if (bins[k] < 0.08) bins[k] = 0;
+            } else if (k > 0 && k < LEDGE_BINS - 1) {
+              bins[k] = bins[k] * 0.90 + (bins[k - 1] + bins[k + 1]) * 0.05;
+            }
+            if (bins[k] > ledgePeak) ledgePeak = bins[k];
+          }
+          if (ledgePeak > maxRemain) maxRemain = ledgePeak;
+          if (ledgePeak < 0.25) continue;
+
+          const padX = 11;
+          const spanW = Math.max(10, lg.width - padX * 2);
+          const baseY = lg.top + 1.2;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(lg.left + padX, baseY);
+          for (let k = 0; k < LEDGE_BINS; k++) {
+            const px = lg.left + padX + (k / (LEDGE_BINS - 1)) * spanW;
+            const py = baseY - bins[k];
+            if (k === 0) {
+              ctx.lineTo(px, py);
+            } else {
+              const prevPx = lg.left + padX + ((k - 1) / (LEDGE_BINS - 1)) * spanW;
+              const prevPy = baseY - bins[k - 1];
+              ctx.quadraticCurveTo(prevPx, prevPy, (prevPx + px) * 0.5, (prevPy + py) * 0.5);
+            }
+          }
+          ctx.lineTo(lg.right - padX, baseY);
+          ctx.closePath();
+
+          const lGrad = ctx.createLinearGradient(0, baseY - ledgePeak - 2, 0, baseY + 2);
+          lGrad.addColorStop(0, `rgba(252, 254, 255, 0.86)`);
+          lGrad.addColorStop(0.65, `rgba(${fx.snowRgb}, 0.62)`);
+          lGrad.addColorStop(1, `rgba(${fx.snowRgb}, 0.16)`);
+          ctx.fillStyle = lGrad;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // 柔化 & 渲染底部窗台起伏积雪坡
+        let bankPeak = 0;
+        for (let k = 0; k < BANK_BINS; k++) {
+          if (!accumEnabled) {
+            fx.snowBank[k] *= 0.962;
+            if (fx.snowBank[k] < 0.1) fx.snowBank[k] = 0;
+          } else if (k > 0 && k < BANK_BINS - 1) {
+            fx.snowBank[k] = fx.snowBank[k] * 0.92 + (fx.snowBank[k - 1] + fx.snowBank[k + 1]) * 0.04;
+          }
+          if (fx.snowBank[k] > bankPeak) bankPeak = fx.snowBank[k];
+        }
+        if (bankPeak > maxRemain) maxRemain = bankPeak;
+
+        if (bankPeak > 0.3) {
+          // 远景浅雪坡阴影层
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(0, h + 2);
+          for (let k = 0; k < BANK_BINS; k++) {
+            const px = (k / (BANK_BINS - 1)) * w;
+            const mirrorIdx = BANK_BINS - 1 - k;
+            const py = h - (fx.snowBank[mirrorIdx] * 0.72 + 2.2);
+            if (k === 0) ctx.lineTo(px, py);
+            else {
+              const prevPx = ((k - 1) / (BANK_BINS - 1)) * w;
+              const prevPy = h - (fx.snowBank[BANK_BINS - k] * 0.72 + 2.2);
+              ctx.quadraticCurveTo(prevPx, prevPy, (prevPx + px) * 0.5, (prevPy + py) * 0.5);
+            }
+          }
+          ctx.lineTo(w, h + 2);
+          ctx.closePath();
+          ctx.fillStyle = `rgba(${fx.snowRgb}, 0.22)`;
+          ctx.fill();
+
+          // 前景主蓬松雪坡层
+          ctx.beginPath();
+          ctx.moveTo(0, h + 2);
+          for (let k = 0; k < BANK_BINS; k++) {
+            const px = (k / (BANK_BINS - 1)) * w;
+            const py = h - fx.snowBank[k];
+            if (k === 0) {
+              ctx.lineTo(px, py);
+            } else {
+              const prevPx = ((k - 1) / (BANK_BINS - 1)) * w;
+              const prevPy = h - fx.snowBank[k - 1];
+              ctx.quadraticCurveTo(prevPx, prevPy, (prevPx + px) * 0.5, (prevPy + py) * 0.5);
+            }
+          }
+          ctx.lineTo(w, h + 2);
+          ctx.closePath();
+
+          const bGrad = ctx.createLinearGradient(0, h - bankPeak - 4, 0, h);
+          bGrad.addColorStop(0, `rgba(252, 254, 255, 0.84)`);
+          bGrad.addColorStop(0.55, `rgba(${fx.snowRgb}, 0.64)`);
+          bGrad.addColorStop(1, `rgba(${fx.snowRgb}, 0.36)`);
+          ctx.fillStyle = bGrad;
+          ctx.fill();
+
+          // 雪脊银白微光亮线
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+          ctx.lineWidth = 1.15;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (!accumEnabled && maxRemain < 0.2) {
+          fx.hasAnySnowAccum = false;
         }
       }
 
@@ -1685,7 +2004,10 @@
         const listResp = await fetch('https://api.github.com/gists?per_page=30', { headers, cache: 'no-store' });
         if (!listResp.ok) throw new Error(`GitHub Token 验证失败 (HTTP ${listResp.status})`);
         const gists = await listResp.json();
-        const found = Array.isArray(gists) ? gists.find(g => g.files && g.files[GIST_FILENAME]) : null;
+        const matchingGists = Array.isArray(gists)
+          ? gists.filter(g => g.files && g.files[GIST_FILENAME]).sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0))
+          : [];
+        const found = matchingGists[0] || null;
         if (found) {
           syncCfg.gistId = found.id;
           saveSyncConfig();
@@ -3275,6 +3597,19 @@
       applyFrostSetting();
       showToast(atmos.frostOn ? '🧊 已开启输入框冰霜结晶动感' : '◌ 已关闭输入框冰霜特效');
     });
+
+    if ($('btnToggleSnowAccum')) {
+      $('btnToggleSnowAccum').addEventListener('click', () => {
+        atmos.snowAccumOn = !(atmos.snowAccumOn !== false);
+        if (atmos.snowAccumOn && fx.activeScene !== 'snow-gentle' && fx.activeScene !== 'snow-cozy') {
+          atmos.sceneMode = 'snow-cozy';
+        }
+        saveAtmos();
+        applyFrostSetting();
+        renderWeatherBadgesAndSyncScene();
+        showToast(atmos.snowAccumOn ? '⛄ 已开启飘雪落檐与窗台积雪（鼠标滑过雪坡可拂起雪花！）' : '◌ 已关闭积雪堆积，现有积雪正在缓缓消融');
+      });
+    }
 
     // Brand Doodle Trigger
     const brandTrigger = $('kineticBrandTrigger');
