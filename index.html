@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>DualStudio · 雅思精修工坊 &amp; BCIT BMET 工程库</title>
-  <link rel="stylesheet" href="styles.css?v=20261208g" />
+  <link rel="stylesheet" href="styles.css?v=20261208h" />
 </head>
 <body>
 
@@ -1259,9 +1259,15 @@
         </div>
 
         <div class="api-test-row" style="flex-wrap:wrap;">
-          <button type="button" class="btn sm teal" id="btnEnableAndSyncNow">⚡ 连接并立即双向同步</button>
+          <button type="button" class="btn sm teal" id="btnEnableAndSyncNow">⚡ 连接并双向合并同步</button>
           <button type="button" class="btn sm outline" id="btnCopyMobileMagicLink">📱 复制手机免输密码专属登录链接</button>
-          <button type="button" class="btn xs ghost danger-text" id="btnDisableCloudSync">断开本机同步</button>
+        </div>
+
+        <div class="api-test-row" style="flex-wrap:wrap; margin-top:10px; padding-top:10px; border-top:1px dashed var(--border);">
+          <span class="muted-hint" style="width:100%;">当两端内容不一致，想指定以某一端为准时：</span>
+          <button type="button" class="btn xs outline" id="btnForcePushCloud" title="把当前这个页面里的数据作为唯一标准，100% 覆盖上传到云端">⬆️ 以当前这端为准（覆盖云端）</button>
+          <button type="button" class="btn xs outline" id="btnForcePullCloud" title="放弃当前设备旧缓存，100% 照搬云端的数据覆盖过来">⬇️ 从云端拉取覆盖当前端</button>
+          <button type="button" class="btn xs ghost danger-text" id="btnDisableCloudSync" style="margin-left:auto;">断开同步</button>
         </div>
         <div class="muted-hint" id="cloudSyncModalStatus" style="margin-top:10px; line-height:1.55;"></div>
       </div>
@@ -1272,8 +1278,8 @@
     </div>
   </div>
 
-  <script src="corpus.js?v=20261208g"></script>
-  <script src="prompts.js?v=20261208g"></script>
-  <script src="app.js?v=20261208g"></script>
+  <script src="corpus.js?v=20261208h"></script>
+  <script src="prompts.js?v=20261208h"></script>
+  <script src="app.js?v=20261208h"></script>
 </body>
 </html>
