@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>DualStudio · 雅思精修工坊 &amp; BCIT BMET 工程库</title>
-  <link rel="stylesheet" href="styles.css?v=20261208j" />
+  <link rel="stylesheet" href="styles.css?v=20261220a" />
 </head>
 <body>
 
@@ -147,9 +147,9 @@
           <span id="localWeatherIcon">🌧️</span>
           <span id="localWeatherLabel">Surrey</span>
         </button>
-        <!-- 静默小图标（无文字，映射四川攀枝花天气与昼夜） -->
-        <button type="button" class="silent-pzh-dot" id="pzhSilentBadge" aria-label="远方天气图标">
+        <button type="button" class="atmos-pill" id="pzhSilentBadge">
           <span id="pzhWeatherGlyph">☀️</span>
+          <span id="pzhWeatherLabel">--:--</span>
         </button>
       </div>
 
@@ -206,11 +206,12 @@
     <section class="subbar">
       <div class="subbar-left">
         <div class="task-seg" role="tablist" aria-label="题型选择">
+          <button type="button" class="task-btn" data-task="notebook">📓 课堂习题本</button>
           <button type="button" class="task-btn active" data-task="t2">📝 Task 2 大作文</button>
           <button type="button" class="task-btn" data-task="t1">📊 Task 1 图表小作文</button>
           <button type="button" class="task-btn" data-task="speaking">🗣️ 口语改错 + 关键词卡</button>
           <button type="button" class="task-btn corpus-tab-btn" data-task="corpus">
-            🧩 语块库 &amp; 造句判分
+            🧩 语块库 &amp; 换壳微练
             <span class="inline-count-pill" id="corpusTodoBadge">0</span>
           </button>
           <button type="button" class="task-btn corpus-tab-btn" data-task="errlog">
@@ -219,7 +220,7 @@
           </button>
         </div>
 
-        <div class="band-selector-wrap">
+        <div class="band-selector-wrap" id="ieltsBandSelectorWrap">
           <label for="targetBandSelect">档位</label>
           <select id="targetBandSelect" class="clean-select">
             <option value="6.0-6.5" selected>稳扎 6.0–6.5（只改错 · 不润色）</option>
@@ -235,9 +236,9 @@
       </div>
 
       <div class="subbar-right hidden" id="ieltsCorpusSubbarRight">
-        <span class="corpus-progress-summary" id="corpusProgressSummary">已掌握 0 / 24</span>
-        <button type="button" class="btn sm outline" id="btnQuizTodoCorpus" title="从「待造句」里随机抽一个考自己">🎲 抽待造句</button>
-        <button type="button" class="btn sm ghost" id="btnQuizMasteredCorpus" title="从「能造句」里随机抽查，看看隔段时间还会不会">🔄 抽查已会防忘</button>
+        <span class="corpus-progress-summary" id="corpusProgressSummary">已用熟 0 / 31</span>
+        <button type="button" class="btn sm outline" id="btnQuizTodoCorpus" title="从「待使用」里随机抽一个换壳微练">🎲 抽待使用</button>
+        <button type="button" class="btn sm ghost" id="btnQuizMasteredCorpus" title="从「已用熟」里随机抽查，看看隔段时间还会不会">🔄 抽查已用熟</button>
         <button type="button" class="btn sm teal" id="btnOpenAddCorpusModal">+ 手动加语块</button>
       </div>
 
@@ -245,6 +246,12 @@
         <button type="button" class="btn sm teal" id="btnCopyTodayErrLog" title="把今天所有的纠错块一次性复制，直接发给 Claude / Gemini 打卡复盘">📋 一键复制今日全部</button>
         <button type="button" class="btn sm outline" id="btnCopyFilteredErrLog">📋 复制当前列表全部</button>
         <button type="button" class="btn sm ghost" id="btnToggleManualErrForm">+ 手动记一条</button>
+      </div>
+
+      <div class="subbar-right hidden" id="ieltsNotebookSubbarRight">
+        <span class="autosave-hint" id="nbAutosaveHint">✓ 打字与贴图实时自动保存</span>
+        <button type="button" class="btn sm outline" id="btnNbAddPage" title="在当前题型分类下再新建一页练习">+ 同分类新加一页</button>
+        <button type="button" class="btn sm teal" id="btnNbCopyMyText" title="复制下方我自己写的内容，方便发给辅课 AI">📋 复制我写的内容</button>
       </div>
     </section>
 
@@ -364,6 +371,16 @@
             </div>
           </div>
 
+          <!-- 写前「今日点菜」栏（紧挨字数统计，只推 2 个匹配当前题型的待使用语块；写中实时词干检测变绿；考官精修用对自动升为已用熟） -->
+          <div class="today-menu-bar" id="todayMenuBar">
+            <div class="today-menu-row">
+              <span class="today-menu-kicker" title="实战中强塞用掉这 2 个语块，点右侧考官精修核验用对后自动升级为「已用熟」">🎯 今日必用：</span>
+              <div class="today-menu-pills" id="todayMenuPills"></div>
+              <button type="button" class="btn xs ghost today-menu-refresh-all" id="btnRefreshAllMenuChunks" title="同时换掉这两个语块">↻ 换一组</button>
+            </div>
+            <div class="today-menu-peek hidden" id="todayMenuPeek"></div>
+          </div>
+
           <div class="frost-input-frame">
             <textarea
               id="draftEditor"
@@ -475,8 +492,8 @@
             <div class="corpus-subfilter-row">
               <div class="filter-pills" id="corpusStatusTabs">
                 <button type="button" class="f-pill active" data-cst="all">全部</button>
-                <button type="button" class="f-pill" data-cst="todo">⏳ 待造句</button>
-                <button type="button" class="f-pill" data-cst="mastered">✅ 能造句</button>
+                <button type="button" class="f-pill" data-cst="todo">⏳ 待使用</button>
+                <button type="button" class="f-pill" data-cst="mastered">✅ 已用熟</button>
               </div>
 
               <div class="corpus-recall-tools">
@@ -511,7 +528,7 @@
             <div class="corpus-focus-toprow">
               <div class="corpus-badges-wrap" id="corpusFocusBadges"></div>
               <div class="corpus-status-actions">
-                <button type="button" class="status-switch-btn" id="btnToggleCorpusStatus" title="能不看提示造出正确句子，即可切换为「能造句」">⏳ 待造句</button>
+                <button type="button" class="status-switch-btn" id="btnToggleCorpusStatus" title="真实作文用对会自动升级为「已用熟」，也可点此手动切换状态">⏳ 待使用</button>
                 <button type="button" class="btn xs ghost danger-text hidden" id="btnDeleteCustomCorpus" title="删除手动添加的语块">删除</button>
               </div>
             </div>
@@ -519,40 +536,53 @@
             <h2 class="corpus-focus-term" id="corpusFocusTerm">请选择左侧语块</h2>
             <p class="corpus-focus-zh" id="corpusFocusZh"></p>
 
-            <!-- 默认折叠原库例句，确保真正盲造自测 -->
+            <!-- 换壳微练：直接展示原参考例句对照（也可一键遮住自测） -->
             <div class="corpus-example-peek">
-              <button type="button" class="btn xs ghost" id="btnPeekCorpusExample">👁️ 偷看原库例句</button>
-              <span class="corpus-example-text hidden" id="corpusFocusExample"></span>
+              <span class="corpus-example-text" id="corpusFocusExample"></span>
+              <button type="button" class="btn xs ghost" id="btnPeekCorpusExample">🙈 遮住例句盲测</button>
             </div>
           </div>
 
-          <!-- 没造句思路？写作/口语话题提醒区 -->
+          <!-- 🐚 换壳改写微练卡：挖空原例句中的名词/时间/数字，只填 1–2 个自己熟悉的词（BCIT / 温哥华 / 法国 / 做饭等） -->
+          <div class="shell-swap-card" id="corpusShellSwapBox">
+            <div class="shell-swap-head">
+              <span class="shell-swap-title">🐚 换壳改写微练 · 只换 1–2 个你熟悉的词（不用凭空硬想整句）</span>
+              <button type="button" class="btn xs teal" id="btnFillShellFrame" title="把下方挖空句架一键填入输入框，直接修改括号里的词即可">↙ 填入句架直接改词</button>
+            </div>
+            <div class="shell-frame-line" id="corpusShellFrameText"></div>
+            <div class="shell-swaps-row">
+              <span class="shell-swaps-lbl">熟悉词灵感（点一下填入）：</span>
+              <div class="shell-swaps-chips" id="corpusShellSwapsList"></div>
+            </div>
+          </div>
+
+          <!-- 更多写作/口语话题提醒区（可选展开） -->
           <div class="corpus-hints-box">
             <div class="corpus-hints-bar">
-              <button type="button" class="btn sm outline" id="btnToggleCorpusHints">💡 没造句思路？给我写作/口语话题提醒</button>
-              <button type="button" class="btn xs ghost" id="btnAiMoreCorpusHints" title="让 AI 结合雅思高频话题再出 3 个不给英文答案的中文造句情境">✨ 让 AI 换几个新话题</button>
+              <button type="button" class="btn xs outline" id="btnToggleCorpusHints">💡 展开更多写作/口语话题提示</button>
+              <button type="button" class="btn xs ghost" id="btnAiMoreCorpusHints" title="让 AI 结合雅思高频话题再出 3 个不给英文答案的中文情境">✨ 让 AI 换几个新话题</button>
             </div>
             <div class="corpus-hints-list hidden" id="corpusHintsList"></div>
           </div>
 
-          <!-- 造句输入区 -->
+          <!-- 换壳改写输入区 -->
           <div class="corpus-compose-section">
             <div class="compose-label-row">
-              <label class="field-label" for="corpusSentenceInput">✍️ 我的盲造句练习（不看原例句，亲手造一句交给 AI 判分）</label>
-              <span class="muted-hint">主句只改错不润色 · 如有同水平更地道说法将在旁注单独提示</span>
+              <label class="field-label" for="corpusSentenceInput">✍️ 我的换壳改写（替换括号里的对象/数字/时间即可提交判分；实战写作文时还会自动推送核销）</label>
+              <span class="muted-hint">只改错不润色 · 同水平更地道说法单独旁注</span>
             </div>
             <div class="frost-input-frame">
               <textarea
                 id="corpusSentenceInput"
                 class="draft-textarea corpus-sentence-textarea frost-reactive-input"
                 rows="3"
-                placeholder="在这里写下你用该语块造的英文句子（写 1 句或回车换行一次写多句都可以，支持 Ctrl + Enter 提交判分）..."
+                placeholder="点上方「↙ 填入句架直接改词」把 [ ] 里的内容换成 BCIT、法国、温哥华或做饭等熟悉词（Ctrl + Enter 提交判分）..."
               ></textarea>
             </div>
 
             <div class="corpus-action-bar">
-              <button type="button" class="btn teal" id="btnGradeCorpusSentence">🎯 提交造句判分</button>
-              <button type="button" class="btn sm outline" id="btnNextTodoCorpus">⏭️ 下一个待造句</button>
+              <button type="button" class="btn teal" id="btnGradeCorpusSentence">🎯 提交换壳判分</button>
+              <button type="button" class="btn sm outline" id="btnNextTodoCorpus">⏭️ 下一个待使用</button>
             </div>
           </div>
 
@@ -642,6 +672,230 @@
         <!-- 纠错卡片列表 -->
         <div class="errlog-cards-list" id="errLogCardsList"></div>
       </div>
+    </div>
+
+    <!-- ================= 雅思精修工坊子模块：📓 纯净课堂习题本（W1-W7 分类 · 贴图看题 + 自由书写保存） ================= -->
+    <div class="notebook-studio hidden" id="ieltsNotebookStudio">
+
+      <!-- 左侧：课程分类目录（小作文 W1-W7 + 大作文分类 + 可自由加章节） -->
+      <aside class="pane nb-sidebar-pane">
+        <div class="card-block nb-sidebar-card">
+          <div class="nb-sidebar-head">
+            <div>
+              <div class="nb-sidebar-title">写作 · 课堂习题本</div>
+              <div class="muted-hint">目标 6–6.5 · 点击状态可切换进度</div>
+            </div>
+            <button type="button" class="btn xs ghost" id="btnNbAddChapter" title="在当前大类下新增课程分类">+ 加分类</button>
+          </div>
+
+          <!-- 小作文 vs 大作文 一键切换栏 -->
+          <div class="nb-kind-switch" id="nbKindSwitch" role="tablist" aria-label="大小作文切换">
+            <button type="button" class="nb-kind-btn active" data-nb-kind="t1">📊 小作文 Task 1</button>
+            <button type="button" class="nb-kind-btn" data-nb-kind="t2">📝 大作文 Task 2</button>
+          </div>
+
+          <!-- 新增分类轻量内嵌条（默认隐藏） -->
+          <div class="nb-add-chapter-bar hidden" id="nbAddChapterBar">
+            <input type="text" id="nbNewChapterCode" class="clean-input" style="width:58px;" placeholder="W8" />
+            <input type="text" id="nbNewChapterTitle" class="clean-input" style="flex:1; min-width:0;" placeholder="例如：观点类专项" />
+            <button type="button" class="btn xs teal" id="btnNbConfirmAddChapter">添加</button>
+          </div>
+
+          <div class="nb-chapters-list" id="nbChaptersList" role="listbox" aria-label="课堂习题分类"></div>
+        </div>
+      </aside>
+
+      <!-- 右侧：纯净习题纸（贴入 AI 出题图表截图 + 自己写的内容） -->
+      <section class="pane nb-page-pane">
+        <div class="card-block nb-page-card frost-shell frost-hero-shell">
+          <svg class="frost-corner fc-tl" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+            <path d="M2 34 V8 Q2 2 8 2 H34 M2 18 L12 8 M18 2 L8 12 M7 7 L22 22" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+          <svg class="frost-corner fc-tr" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+            <path d="M42 34 V8 Q42 2 36 2 H10 M42 18 L32 8 M26 2 L36 12 M37 7 L22 22" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+
+          <!-- 同一分类下的多页练习页签条 -->
+          <div class="nb-pages-tabbar">
+            <div class="nb-page-tabs" id="nbPageTabs"></div>
+            <div class="nb-page-meta-right">
+              <span class="word-pill" id="nbWordCountPill">0 词</span>
+              <button type="button" class="btn xs ghost danger-text" id="btnNbDeletePage" title="清空或删除当前练习页">删除本页</button>
+            </div>
+          </div>
+
+          <!-- 本页标题与日期 -->
+          <div class="nb-title-row">
+            <input
+              type="text"
+              id="nbPageTitleInput"
+              class="nb-title-input"
+              placeholder="给这篇课堂练习起个名字（如：AI 出题练习 1 · 各国能源消耗折线图）..."
+            />
+            <span class="nb-date-label" id="nbPageDateLabel"></span>
+          </div>
+
+          <!-- 1. AI 出题图表截图 & 题目备注区 -->
+          <div class="nb-chart-section" id="nbChartDropZone">
+            <input type="file" id="nbChartFileInput" accept="image/*" multiple style="display:none" />
+
+            <div class="nb-chart-header">
+              <span class="field-label" id="nbPromptHeaderLabel" style="margin:0;">📈 AI 出题图表截图 / 题目（在此页面直接按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 即可粘贴截图，支持多张图）</span>
+              <button type="button" class="btn xs outline" id="btnNbUploadChart">+ 上传 / 贴截图</button>
+            </div>
+
+            <!-- 已粘贴的图表大图画廊（直接清晰看图写字） -->
+            <div class="nb-images-gallery hidden" id="nbImagesGallery"></div>
+
+            <!-- 未贴图时的柔和虚线提示框（小作文默认展示，大作文无图时自动收起省空间） -->
+            <div class="nb-drop-placeholder" id="nbDropPlaceholder">
+              <span>📋 直接按 <strong>Ctrl + V</strong> 把 AI 出的图表截图粘进来（或点击 / 拖拽图片到这里）</span>
+            </div>
+
+            <!-- 题目文字说明（同样支持荧光笔划题干关键限定词） -->
+            <div
+              id="nbPromptNoteInput"
+              contenteditable="true"
+              spellcheck="true"
+              class="nb-prompt-note nb-rich-editor frost-reactive-input"
+              data-nb-rich="promptNote"
+              data-placeholder="题目文字或课堂小提示（选填，也可在题目里用下方荧光笔划关键限定词）..."
+            ></div>
+          </div>
+
+          <!-- Simon 4段式节奏速查折叠条（按当前是小作文或大作文自动切换速查表） -->
+          <details class="nb-rhythm-guide" id="nbRhythmGuideDetails">
+            <summary class="nb-rhythm-summary">
+              <span id="nbRhythmSummaryTitle">⏱️ Simon 4段式节奏速查表（9–11 句 · 约 9–11 个 Phases · ~175 词）</span>
+              <span class="muted-hint">点击展开/收起 ▾</span>
+            </summary>
+            <div class="nb-rhythm-table-wrap" id="nbRhythmTableWrap"></div>
+          </details>
+
+          <!-- 2. 我自己写的部分：写前今日点菜栏 + 专属三色荧光笔 + 四段 Phases 提示与独立计数 + Total 总字数 -->
+          <div class="nb-writing-section">
+
+            <!-- 课堂习题本同步搭载「今日点菜」栏：四段正文中一旦用上目标语块立即自动打勾变绿，并支持一键核销已用熟 -->
+            <div class="today-menu-bar nb-today-menu-bar" id="nbTodayMenuBar">
+              <div class="today-menu-row">
+                <span class="today-menu-kicker">🎯 今日必用：</span>
+                <div class="today-menu-pills" id="nbTodayMenuPills"></div>
+                <button type="button" class="btn xs ghost today-menu-refresh-all" id="btnNbRefreshAllMenuChunks" title="换一组匹配当前题型的待使用语块">↻ 换一组</button>
+              </div>
+              <div class="today-menu-peek hidden" id="nbTodayMenuPeek"></div>
+            </div>
+
+            <!-- 仅笔记本页专属：三色荧光笔与橡皮擦工具条 -->
+            <div class="nb-highlighter-bar" id="nbHighlighterBar" role="toolbar" aria-label="笔记本荧光标记笔">
+              <span class="nb-hl-title">🖍️ 荧光笔</span>
+              <button type="button" class="nb-pen-btn pen-green" data-hl-pen="green" title="选中文字点此标为荧光绿；也可先点亮笔再连续拖选划词">
+                <i class="pen-swatch sw-green"></i>荧光绿
+              </button>
+              <button type="button" class="nb-pen-btn pen-yellow" data-hl-pen="yellow" title="选中文字点此标为荧光黄；也可先点亮笔再连续拖选划词">
+                <i class="pen-swatch sw-yellow"></i>荧光黄
+              </button>
+              <button type="button" class="nb-pen-btn pen-pink" data-hl-pen="pink" title="选中文字点此标为荧光粉；也可先点亮笔再连续拖选划词">
+                <i class="pen-swatch sw-pink"></i>荧光粉
+              </button>
+              <button type="button" class="nb-pen-btn pen-eraser" data-hl-pen="clear" title="选中已高亮词或把光标点在高亮词上即可取消高亮；也可点亮橡皮直接点擦">
+                🧽 取消高亮
+              </button>
+              <span class="nb-hl-hint" id="nbHighlighterHint">选词后点颜色即可标记；也可先点亮某支笔连续划词</span>
+            </div>
+
+            <div class="nb-sec-group">
+              <div class="nb-sec-head">
+                <div class="nb-sec-title-wrap">
+                  <span class="nb-sec-label" id="nbLabelSec1">Intro</span>
+                  <span class="nb-phase-badge" id="nbPhaseSec1">1 phase · 1句（改写题目）</span>
+                  <span class="nb-rule-note" id="nbRuleSec1">~25 词 · 简明扼要，不拖泥带水</span>
+                </div>
+                <span class="nb-sec-count" id="nbCountIntro">0 句 · 0 词</span>
+              </div>
+              <div class="frost-input-frame">
+                <div
+                  id="nbSecIntro"
+                  contenteditable="true"
+                  spellcheck="true"
+                  data-nb-sec="intro"
+                  class="draft-textarea nb-sec-textarea nb-rich-editor frost-reactive-input"
+                  data-placeholder="1 句改写题目（简明扼要，不拖泥带水，~25 词）..."
+                ></div>
+              </div>
+            </div>
+
+            <div class="nb-sec-group">
+              <div class="nb-sec-head">
+                <div class="nb-sec-title-wrap">
+                  <span class="nb-sec-label" id="nbLabelSec2">Overview</span>
+                  <span class="nb-phase-badge" id="nbPhaseSec2">2 phases · 2句（2个宏观特征）</span>
+                  <span class="nb-rule-note" id="nbRuleSec2">~40 词 · 绝对不出现具体数字</span>
+                </div>
+                <span class="nb-sec-count" id="nbCountOverview">0 句 · 0 词</span>
+              </div>
+              <div class="frost-input-frame">
+                <div
+                  id="nbSecOverview"
+                  contenteditable="true"
+                  spellcheck="true"
+                  data-nb-sec="overview"
+                  class="draft-textarea nb-sec-textarea nb-rich-editor frost-reactive-input"
+                  data-placeholder="2 句写 2 个宏观特征（绝对不出现具体数字，~40 词）..."
+                ></div>
+              </div>
+            </div>
+
+            <div class="nb-sec-group">
+              <div class="nb-sec-head">
+                <div class="nb-sec-title-wrap">
+                  <span class="nb-sec-label" id="nbLabelSec3">Details-P3</span>
+                  <span class="nb-phase-badge" id="nbPhaseSec3">3–4 phases · 3–4句（3–4个数据点/阶段）</span>
+                  <span class="nb-rule-note" id="nbRuleSec3">~55 词 · 必须带具体数据，注重对比</span>
+                </div>
+                <span class="nb-sec-count" id="nbCountDetails3">0 句 · 0 词</span>
+              </div>
+              <div class="frost-input-frame">
+                <div
+                  id="nbSecDetails3"
+                  contenteditable="true"
+                  spellcheck="true"
+                  data-nb-sec="details3"
+                  class="draft-textarea nb-sec-textarea nb-sec-body nb-rich-editor frost-reactive-input"
+                  data-placeholder="3–4 句写第一组 3–4 个数据点/阶段（必须带具体数据，注重对比，~55 词）..."
+                ></div>
+              </div>
+            </div>
+
+            <div class="nb-sec-group">
+              <div class="nb-sec-head">
+                <div class="nb-sec-title-wrap">
+                  <span class="nb-sec-label" id="nbLabelSec4">Details-P4</span>
+                  <span class="nb-phase-badge" id="nbPhaseSec4">3–4 phases · 3–4句（3–4个数据点/阶段）</span>
+                  <span class="nb-rule-note" id="nbRuleSec4">~55 词 · 保持两段细节长度均衡</span>
+                </div>
+                <span class="nb-sec-count" id="nbCountDetails4">0 句 · 0 词</span>
+              </div>
+              <div class="frost-input-frame">
+                <div
+                  id="nbSecDetails4"
+                  contenteditable="true"
+                  spellcheck="true"
+                  data-nb-sec="details4"
+                  class="draft-textarea nb-sec-textarea nb-sec-body nb-rich-editor frost-reactive-input"
+                  data-placeholder="3–4 句写第二组 3–4 个数据点/阶段（保持两段细节长度均衡，~55 词）..."
+                ></div>
+              </div>
+            </div>
+
+            <!-- 底部总字数汇总条 -->
+            <div class="nb-total-bar">
+              <span class="nb-breakdown-text" id="nbBreakdownText">Intro 0 · Overview 0 · Details-P3 0 · Details-P4 0</span>
+              <span class="nb-total-pill" id="nbTotalBottomPill">Total: 0 词</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
     </div>
   </main>
 
@@ -1287,8 +1541,8 @@
     </div>
   </div>
 
-  <script src="corpus.js?v=20261208j"></script>
-  <script src="prompts.js?v=20261208j"></script>
-  <script src="app.js?v=20261208j"></script>
+  <script src="corpus.js?v=20261220a"></script>
+  <script src="prompts.js?v=20261220a"></script>
+  <script src="app.js?v=20261220a"></script>
 </body>
 </html>
