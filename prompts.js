@@ -250,8 +250,9 @@ ${draftContext}
    * 2. 写后评分：考官评分与逐句改错 Prompt（JSON 结构与字段名完全不变）
    */
   function buildReviewPrompt(opts) {
-    const { taskType, speakingPart, targetBand, question, draft, hasImage } = opts;
+    const { taskType, speakingPart, targetBand, question, draft, hasImage, targetChunks } = opts;
     const isSpeaking = taskType === 'speaking';
+    const menuChunks = Array.isArray(targetChunks) ? targetChunks.filter(c => c && c.term) : [];
 
     const specificRule = isSpeaking
       ? RULE_7_SPEAKING
@@ -266,6 +267,27 @@ ${draftContext}
       ? `四个维度键名固定为：FC（流利与逻辑连贯）、LR（词汇准确度）、GRA（语法准确度）、NAT（口语自然度与去背稿感）`
       : `四个维度键名固定为：TR（${taskType === 't1' ? 'Task Achievement 任务完成度与Overview' : 'Task Response 任务回应与论证展开'}）、CC（Coherence & Cohesion 连贯与衔接）、LR（Lexical Resource 词汇与搭配准确度）、GRA（Grammatical Range & Accuracy 语法与句子骨架准确度）`;
 
+    const targetChunksPromptBlock = menuChunks.length > 0
+      ? `\n【今日点菜必用语块（需额外核验：用对了吗？）】\n` +
+        menuChunks.map((c, idx) => `${idx + 1}. [id: ${c.id}] ${c.term}${c.example ? `（参考例句：${c.example}）` : ''}`).join('\n') +
+        `\n请在返回 JSON 的 target_chunks_check 数组中按原 id 逐条核验这 ${menuChunks.length} 个「今日点菜语块」：\n` +
+        `- 若考生在正文中用到了该语块（含正常时态/单复数屈折），且语法搭配、介词与语境完全正确：used_in_draft 填 true，used_correctly 填 true，comment 用一句中文直接确认（如「用对了：文中 overtook 搭配与过去时均准确」）。\n` +
+        `- 若考生尝试用了该语块，但有搭配/介词/词形错误（如 reach 后面多加了 to、the figure of 用错介词）：used_in_draft 填 true，used_correctly 填 false，comment 直接指出哪里用错了。\n` +
+        `- 若正文中未出现该语块：used_in_draft 填 false，used_correctly 填 false，comment 简短提示本篇哪一处其实可以塞进这个语块（不写整段英文）。\n`
+      : '';
+
+    const targetChunksJsonSpec = menuChunks.length > 0
+      ? `[
+    {
+      "id": "原样返回上方语块的 id（如 ck_w_05）",
+      "term": "原样返回语块名称",
+      "used_in_draft": true,
+      "used_correctly": true,
+      "comment": "一句话中文核验：今日点菜的这个语块用上了吗、用对了吗"
+    }
+  ]`
+      : `[]`;
+
     return prefix + `${roleDesc}
 【当前档位】Band ${targetBand}
 
@@ -274,11 +296,12 @@ ${question || '（未填文字题目，请直接根据附带截图与草稿内�
 
 【考生草稿原文】
 ${draft}
-
+${targetChunksPromptBlock}
 请严格按上方最高优先级规则进行诊断，${criteriaLabels}，并返回以下 JSON 对象：
 {
   "overall_band": "估分范围（如 5.5–6）",
   "overall_summary": "直接指出核心问题；最后另起一段，标题「交给 Claude 的错误清单」，每行一条：错因代码｜原文 → 改正｜一句话原因",
+  "target_chunks_check": ${targetChunksJsonSpec},
   "criteria": [
     {
       "code": "${isSpeaking ? 'FC' : 'TR'}",
@@ -436,35 +459,36 @@ ${rawText}
       ? `（注意：考生本次共换行输入了 ${rawLines.length} 行/句，你必须把这 ${rawLines.length} 行全部逐一核查并完整输出在 corrected 中，严禁只改第一句而漏掉后面的句子！）`
       : '（注意：若考生在同一段里写了不止一句，必须把她写的每一句都完整核查并保留在 corrected 中，严禁截断后半部分！）';
 
-    const ruleCorpusCheck = `【本功能规则 · 语块造句判分】
-考生正在做「个人语块库」盲造句自测，检验自己能否脱离提示正确用出目标语块。
-1. 【多句完整性铁律】：考生有时会一次造 2～3 句（例如同时练 upward 和 downward，或对照多个话题提示一起造句）。你必须从头到尾检查考生输入的**每一行、每一句话**！corrected 必须完整返回全部句子（若原输入有换行，请用 \\n 保持相同行数一一对应），绝不能只改第一句就停下！
-2. 先查核心语块：每一句里目标语块【${term}】的词形变化（时态/单复数/冠词/介词搭配）和语体场景（${registerDesc}）对不对？
-3. 再查其余部分（拼写、首字母大写、句末标点、语法搭配）：按只改错原则，只改拼写错（如 brith→birth）、句首大写与句末句号缺失、单复数、冠词、时态、介词搭配、中式直译。无错的句子保持原样不动。绝不寒暄夸奖。
-4. 错误代码规范：写作语境标 W1 句子骨架（含拼写/标点/主谓）、W2 介词搭配、W3 中文直译、W4 逻辑词、W7 时态与冠词；口语语境标 S5 时态滑回现在时、S6 冠词、S7 介词搭配、S8 中文直译。
-5. verdict 只能取三个值之一（多句时按最差的那一句定级，全部句子都无误才算 pass）：
+    const ruleCorpusCheck = `【本功能规则 · 语块换壳微练判分】
+考生正在做「个人语块库 · 换壳改写微练」：系统已展示原参考例句与挖空句架，考生只需把句中的名词/时间/地点/数字替换成自己熟悉的内容（如 BCIT、温哥华、法国、做饭等），也可以自由造新句。
+1. 【换壳鼓励原则】：保留原例句的句式骨架并替换具体名词/数字/时间正是「换壳微练」的核心目标，只要考生替换了具体对象且语法搭配正确，直接判 pass！（仅当考生一字不改原封不动照抄原参考例句时，提醒她换 1–2 个自己熟悉的词再提交）。
+2. 【多句完整性铁律】：考生有时会一次写 2～3 句。你必须从头到尾检查考生输入的**每一行、每一句话**！corrected 必须完整返回全部句子（若原输入有换行，请用 \\n 保持相同行数一一对应），绝不能只改第一句就停下！
+3. 先查核心语块：每一句里目标语块【${term}】的词形变化（时态/单复数/冠词/介词搭配）和语体场景（${registerDesc}）对不对？
+4. 再查其余部分（拼写、首字母大写、句末标点、语法搭配）：按只改错原则，只改拼写错（如 brith→birth）、句首大写与句末句号缺失、单复数、冠词、时态、介词搭配、中式直译。无错的句子保持原样不动。绝不寒暄夸奖。
+5. 错误代码规范：写作语境标 W1 句子骨架（含拼写/标点/主谓）、W2 介词搭配、W3 中文直译、W4 逻辑词、W7 时态与冠词；口语语境标 S5 时态滑回现在时、S6 冠词、S7 介词搭配、S8 中文直译。
+6. verdict 只能取三个值之一（多句时按最差的那一句定级，全部句子都无误才算 pass）：
    - "pass"：所有句子里目标语块用法正确，且无任何语法/拼写/搭配硬伤（can_mark_mastered 为 true）。
    - "minor_error"：目标语块本身用对了，但某句其他位置有拼写/冠词/介词/标点等小错（can_mark_mastered 为 false）。
-   - "wrong_usage"：漏用了目标语块、语块本身搭配/词性用错，或把纯口语词塞进严肃图表句（can_mark_mastered 为 false）。
-6. 同水平地道旁注（natural_note）：corrected 严格只改错不润色；但如果某句有中式啰嗦名词串（例如把 birth rate 写成 the rate of birth，或把 solar power generation 写成 the solar production of electricity），可以在 natural_note 里备注 1 个 6.0–6.5 同水平顺口说法。**特别禁令**：严禁把考生已经用对的 13 句骨架表达（如 saw an upward trend）反过来改成禁词 experienced an upward trend，也严禁用 surpass / per capita 等高级替换词！若原句已自然顺畅，natural_note 返回 ""。`;
+   - "wrong_usage"：漏用了目标语块、语块本身搭配/词性用错、一字不改照抄原例句，或把纯口语词塞进严肃图表句（can_mark_mastered 为 false）。
+7. 同水平地道旁注（natural_note）：corrected 严格只改错不润色；但如果某句有中式啰嗦名词串（例如把 birth rate 写成 the rate of birth，或把 solar power generation 写成 the solar production of electricity），可以在 natural_note 里备注 1 个 6.0–6.5 同水平顺口说法。**特别禁令**：严禁把考生已经用对的 13 句骨架表达（如 saw an upward trend）反过来改成禁词 experienced an upward trend，也严禁用 surpass / per capita 等高级替换词！若原句已自然顺畅，natural_note 返回 ""。`;
 
     const prefix = buildRulePrefix(ruleCorpusCheck, targetBand);
 
     return prefix + `【目标语块】${term}
 【语体分类】${registerDesc}
 【释义与注意点】${zh || '见原例句'}
-【原库参考例句（仅供你核对用法，不要强迫考生造一模一样的句子）】${example || '无'}
+【原库参考例句（允许考生借用此句骨架做换壳改写，只需替换名词/数字/时间/地点）】${example || '无'}
 ${origin ? `【语块出处】${origin}\n` : ''}
-【考生本次提交的造句内容】${lineCountNote}
+【考生本次提交的换壳/造句内容】${lineCountNote}
 ${sentence}
 
 请严格返回以下 JSON 对象：
 {
   "verdict": "pass 或 minor_error 或 wrong_usage",
-  "score_label": "通过（可标为「能造句」） 或 语块用对，但句中有小语法错 或 语块用法需修正",
+  "score_label": "通过（可标为「已用熟」） 或 语块用对，但句中有小语法错 或 语块用法需修正",
   "corrected": "只改错后的全部句子（考生写了几句就必须完整返回几句，多行之间用 \\n 分隔，绝不漏掉第 2、3 句）",
   "chunk_check": "一句话直接说明所有句子里的目标语块本身用得对不对",
-  "feedback": "若有错，覆盖所有句子的每一处错误，逐条用错因代码开头直接解释（多条用 \\n 换行）；若全部句子均无错，写「语法与搭配无误，可以把状态改为能造句。」",
+  "feedback": "若有错，覆盖所有句子的每一处错误，逐条用错因代码开头直接解释（多条用 \\n 换行）；若全部句子均无错，写「换壳改写准确无误，实战中再自然用上即可稳稳核销为已用熟。」",
   "natural_note": "同水平更地道顺口的表达旁注（多句如有顺口改进可一并简短备注；禁用 experience a trend / surpass 等禁词；若已自然则返回 \"\"）",
   "error_line_for_claude": "若有错，每处错误占一行（用 \\n 分隔），格式「错因代码｜原文片段 → 改正片段｜一句话原因」；若无错返回 \"\"",
   "can_mark_mastered": true
@@ -658,6 +682,22 @@ ${sentence}
     review_t2: {
       overall_band: '5.5–6',
       overall_summary: '题目两部分均已回应，立场一致（主体支持铁路 + 让步保留公路货运），两段各有中心句和具体场景。主要扣分在可数名词修饰错（much more people）、冠词/单复数遗漏（government）与介词搭配错（put money on）。\n\n交给 Claude 的错误清单\nW7 时态与冠词｜Some people think government should put more money on trains｜Some people think governments should spend more money on trains｜government 可数不能裸奔单数；W2 搭配 spend money on\nW1 句子骨架｜railways can carry much more people at one time｜railways can carry many more people at one time｜people 是可数复数，不能用 much 修饰\nW7 时态与冠词｜which wastes commuters time｜which wastes commuters\' time｜缺少复数名词所有格撇号',
+      target_chunks_check: [
+        {
+          id: 'ck_w_15',
+          term: 'make a big difference',
+          used_in_draft: false,
+          used_correctly: false,
+          comment: '本篇暂未用上：可在第一段结尾把 people can arrive on time 升级为 subways can make a big difference to daily commuting。'
+        },
+        {
+          id: 'ck_w_09',
+          term: 'the gap between A and B narrowed considerably',
+          used_in_draft: false,
+          used_correctly: false,
+          comment: '本篇暂未用上：若写高铁连接偏远城市与核心城市，可用该语块表达地区发展差距缩小。'
+        }
+      ],
       criteria: [
         {
           code: 'TR',
