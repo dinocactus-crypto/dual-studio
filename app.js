@@ -44,6 +44,13 @@
     return `${d.getFullYear()}-${m}-${day}`;
   }
 
+  function shortMonthDayStr() {
+    const d = new Date();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${m}-${day}`;
+  }
+
   function createBlankDraft(taskType) {
     const type = taskType || 't2';
     const labelMap = { t2: 'Task 2 大作文', t1: 'Task 1 小作文', speaking: '口语改错 + 关键词卡' };
@@ -57,6 +64,7 @@
       myPoints: '',
       draft: '',
       imageDataUrl: '',
+      targetChunkIds: [],
       ideasResult: null,
       reviewResult: null,
       updatedAt: Date.now()
@@ -143,6 +151,282 @@
     } catch (_) {}
   }
 
+  const DEFAULT_NOTEBOOK_CHAPTERS = [
+    // 小作文 Task 1（W1–W7）
+    { id: 'nb_w1', kind: 't1', code: 'W1', title: '小作文 · 折线图' },
+    { id: 'nb_w2', kind: 't1', code: 'W2', title: '小作文 · 柱状图' },
+    { id: 'nb_w3', kind: 't1', code: 'W3', title: '小作文 · 饼图' },
+    { id: 'nb_w4', kind: 't1', code: 'W4', title: '小作文 · 表格' },
+    { id: 'nb_w5', kind: 't1', code: 'W5', title: '小作文 · 两图混合' },
+    { id: 'nb_w6', kind: 't1', code: 'W6', title: '小作文 · 流程图' },
+    { id: 'nb_w7', kind: 't1', code: 'W7', title: '小作文 · 地图' },
+    // 大作文 Task 2（T2 四段 13-phase 体系）
+    { id: 'nb_t2_1', kind: 't2', code: 'T2-1', title: '大作文 · 观点类（同意与否）' },
+    { id: 'nb_t2_2', kind: 't2', code: 'T2-2', title: '大作文 · 讨论双方 + 个人观点' },
+    { id: 'nb_t2_3', kind: 't2', code: 'T2-3', title: '大作文 · 利弊分析类' },
+    { id: 'nb_t2_4', kind: 't2', code: 'T2-4', title: '大作文 · 原因与解决类' },
+    { id: 'nb_t2_5', kind: 't2', code: 'T2-5', title: '大作文 · 双问题类' }
+  ];
+
+  // 小作文（严格按 Simon 4段式节奏速查表截图）与 大作文（2 + 5 + 5 + 1 = 13 phases）双套段落规格
+  const NOTEBOOK_SCHEMAS = {
+    t1: {
+      targetTotalWords: 150,
+      idealWordsHint: '~175 词（≥150 达标）',
+      totalPhasesHint: '9–11 句 · 约 9–11 phases',
+      promptHeader: '📈 AI 出题图表截图 / 题目（在此页面直接按 Ctrl+V 即可粘贴截图，支持多张图）',
+      promptPlaceholder: '题目文字或课堂小提示（选填，也可在题目里用下方荧光笔划关键限定词）...',
+      rhythmSummary: '⏱️ Simon 小作文 4段式节奏速查表（9–11 句 · 约 9–11 个信息点/Phases · ~175 词）',
+      rhythmTableHtml: `
+        <table class="nb-rhythm-table">
+          <thead>
+            <tr><th>段落</th><th>句子数量</th><th>包含信息点 / Phases</th><th>大致字数</th><th>核心原则</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>1. Intro</strong></td><td>1 句</td><td>1 phase（改写题目）</td><td>~25 词</td><td>简明扼要，不拖泥带水</td></tr>
+            <tr><td><strong>2. Overview</strong></td><td>2 句</td><td>2 phases（2 个宏观特征）</td><td>~40 词</td><td>绝对不出现具体数字</td></tr>
+            <tr><td><strong>3. Details-P3</strong></td><td>3 - 4 句</td><td>3 - 4 phases（3–4 个数据点/阶段）</td><td>~55 词</td><td>必须带具体数据，注重对比</td></tr>
+            <tr><td><strong>4. Details-P4</strong></td><td>3 - 4 句</td><td>3 - 4 phases（3–4 个数据点/阶段）</td><td>~55 词</td><td>保持两段细节长度均衡</td></tr>
+            <tr><td>总计</td><td>9 - 11 句</td><td>约 9 - 11 个信息点 / Phases</td><td>~175 词</td><td>20 分钟内轻松写完且不超时</td></tr>
+          </tbody>
+        </table>
+      `,
+      sections: [
+        {
+          key: 'intro', label: 'Intro', phaseBadge: '1 phase · 1句（改写题目）',
+          ruleNote: '~25 词 · 简明扼要，不拖泥带水', approxWords: 25, minPhases: 1, maxPhases: 1,
+          placeholder: '1 phase（1 句）：改写题目图表统计对象、地点与时间范围（简明扼要，不拖泥带水，~25 词）...'
+        },
+        {
+          key: 'overview', label: 'Overview', phaseBadge: '2 phases · 2句（2个宏观特征）',
+          ruleNote: '~40 词 · 绝对不出现具体数字', approxWords: 40, minPhases: 2, maxPhases: 2,
+          placeholder: '2 phases（2 句）：写 2 个最显著的宏观特征（总体升降趋势 / 全程极值，绝对不出现具体数字，~40 词）...'
+        },
+        {
+          key: 'details3', label: 'Details-P3', phaseBadge: '3–4 phases（3–4个数据点/阶段）',
+          ruleNote: '~55 词 · 必须带具体数据，注重对比', approxWords: 55, minPhases: 3, maxPhases: 4,
+          placeholder: '3–4 phases（3–4 句）：第一组 3–4 个关键数据点或阶段（必须带具体数据，注重高低/起止对比，~55 词）...'
+        },
+        {
+          key: 'details4', label: 'Details-P4', phaseBadge: '3–4 phases（3–4个数据点/阶段）',
+          ruleNote: '~55 词 · 保持两段细节长度均衡', approxWords: 55, minPhases: 3, maxPhases: 4,
+          placeholder: '3–4 phases（3–4 句）：第二组 3–4 个关键数据点或阶段（交叉反超 / 平稳收尾，保持与上段长度均衡，~55 词）...'
+        }
+      ]
+    },
+    t2: {
+      targetTotalWords: 250,
+      idealWordsHint: '≥250 词（理想 ~265–285 词）',
+      totalPhasesHint: '13 phases（2 + 5 + 5 + 1）',
+      promptHeader: '📝 大作文题目 & 审题拆解（可在下方题干里用荧光笔划出必须回应的限定词；也支持 Ctrl+V 贴课件图）',
+      promptPlaceholder: '在这里粘贴大作文英文真题或 AI 出的题目（试着用荧光笔把题干里的核心对象、比较词、问题部分划出来）...',
+      rhythmSummary: '⏱️ 大作文 4段式 13-Phase 节奏速查表（Intro 2 + Body P1 5 + Body P2 5 + Conclusion 1）',
+      rhythmTableHtml: `
+        <table class="nb-rhythm-table">
+          <thead>
+            <tr><th>段落</th><th>Phases 节奏</th><th>每段内部推进逻辑</th><th>参考字数</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>1. Intro</strong></td><td>2 phases</td><td>① 改写话题背景引入 → ② 明确给出你的立场 / 核心总回答</td><td>~40–50 词</td></tr>
+            <tr><td><strong>2. Body P1</strong></td><td>5 phases</td><td>① 中心句 Topic Sentence → ② 解释为什么 → ③ 因果推进/对比 → ④ 具体现实举例 → ⑤ 小结扣题</td><td>~95–105 词</td></tr>
+            <tr><td><strong>3. Body P2</strong></td><td>5 phases</td><td>① 第二段中心句 → ② 解释机制 → ③ 展开推进 → ④ 具体现实举例 → ⑤ 小结扣回立场</td><td>~95–105 词</td></tr>
+            <tr><td><strong>4. Conclusion</strong></td><td>1 phase</td><td>① 1 句总结两个主体段核心理由并重申立场（绝不引入新观点）</td><td>~25–35 词</td></tr>
+            <tr><td>总计</td><td>13 phases</td><td>结构清晰、论证饱满，40 分钟稳稳写完</td><td>~265–285 词</td></tr>
+          </tbody>
+        </table>
+      `,
+      sections: [
+        {
+          key: 'intro', label: 'Intro', phaseBadge: '2 phases',
+          ruleNote: '① 话题背景改写 → ② 明确立场 / 回答题目', approxWords: 45, minPhases: 2, maxPhases: 2,
+          placeholder: '2 phases：Phase 1 改写题目话题背景；Phase 2 直接亮明你的清晰立场或总回答...'
+        },
+        {
+          key: 'overview', label: 'Body P1', phaseBadge: '5 phases',
+          ruleNote: '中心句 → 解释 → 推进 → 举例 → 扣题', approxWords: 100, minPhases: 5, maxPhases: 5,
+          placeholder: '5 phases：① 中心句 (Topic Sentence) → ② 解释原因 → ③ 进一步因果推进 → ④ 具体例子 (For example...) → ⑤ 扣回本段论点...'
+        },
+        {
+          key: 'details3', label: 'Body P2', phaseBadge: '5 phases',
+          ruleNote: '中心句 → 解释 → 推进 → 举例 → 扣题', approxWords: 100, minPhases: 5, maxPhases: 5,
+          placeholder: '5 phases：① 第二核心段中心句 → ② 解释原因 → ③ 展开/对比推进 → ④ 具体现实举例 → ⑤ 小结扣题...'
+        },
+        {
+          key: 'details4', label: 'Conclusion', phaseBadge: '1 phase',
+          ruleNote: '1 句总结核心理由并重申立场（不加新观点）', approxWords: 30, minPhases: 1, maxPhases: 1,
+          placeholder: '1 phase：用 In conclusion, 一句话浓缩两个主体段的核心理由并重申你的立场...'
+        }
+      ]
+    }
+  };
+
+  function createBlankNotebookPage(chapterTitle, pageNum) {
+    return {
+      id: uid('nbp'),
+      title: `${chapterTitle || '课堂练习'} · 练习 ${pageNum || 1}`,
+      date: todayStr(),
+      promptNote: '',
+      promptNoteHtml: '',
+      images: [],
+      sections: { intro: '', overview: '', details3: '', details4: '' },
+      sectionsHtml: { intro: '', overview: '', details3: '', details4: '' },
+      content: '',
+      updatedAt: Date.now()
+    };
+  }
+
+  function plainTextToSafeRichHtml(txt) {
+    if (!txt) return '';
+    return esc(txt).replace(/\r?\n/g, '<br>');
+  }
+
+  function sanitizeNotebookRichHtml(rawHtml) {
+    if (!rawHtml || !String(rawHtml).trim()) return '';
+    const tmp = document.createElement('div');
+    tmp.innerHTML = rawHtml;
+    const validColors = new Set(['green', 'yellow', 'pink']);
+
+    function cleanNode(node) {
+      if (node.nodeType === 3) {
+        return esc(node.nodeValue || '');
+      }
+      if (node.nodeType !== 1) return '';
+      const tag = node.tagName.toLowerCase();
+      if (tag === 'br') return '<br>';
+      let inner = '';
+      Array.from(node.childNodes).forEach(child => {
+        inner += cleanNode(child);
+      });
+      if (tag === 'mark') {
+        const hl = node.getAttribute('data-hl');
+        if (validColors.has(hl) && inner) {
+          return `<mark class="hl-mark" data-hl="${hl}">${inner}</mark>`;
+        }
+        return inner;
+      }
+      if (tag === 'div' || tag === 'p') {
+        // contenteditable 换行产生的块级标签转为换行 <br>
+        const prev = node.previousSibling;
+        const needLeadingBr = prev && !(prev.nodeType === 1 && prev.tagName.toLowerCase() === 'br');
+        return (needLeadingBr ? '<br>' : '') + inner;
+      }
+      return inner;
+    }
+
+    let out = '';
+    Array.from(tmp.childNodes).forEach(ch => {
+      out += cleanNode(ch);
+    });
+    // 若只有孤立的末尾 <br> 且无任何字符，归零以显示 placeholder
+    const textCheck = tmp.textContent || '';
+    if (!textCheck && !out.includes('<mark')) return '';
+    return out;
+  }
+
+  function extractPlainFromRichEl(el) {
+    if (!el) return '';
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+    clone.querySelectorAll('div, p').forEach(blk => {
+      if (blk.previousSibling) blk.before('\n');
+    });
+    return (clone.textContent || '').replace(/\u00A0/g, ' ').replace(/\n{3,}/g, '\n\n');
+  }
+
+  function normalizeNotebookPageSections(p) {
+    if (!p.sections || typeof p.sections !== 'object') {
+      p.sections = { intro: '', overview: '', details3: '', details4: '' };
+    }
+    if (!p.sectionsHtml || typeof p.sectionsHtml !== 'object') {
+      p.sectionsHtml = { intro: '', overview: '', details3: '', details4: '' };
+    }
+    if (typeof p.promptNoteHtml !== 'string') {
+      p.promptNoteHtml = plainTextToSafeRichHtml(p.promptNote || '');
+    }
+    ['intro', 'overview', 'details3', 'details4'].forEach(k => {
+      if (typeof p.sections[k] !== 'string') p.sections[k] = '';
+      if (typeof p.sectionsHtml[k] !== 'string') p.sectionsHtml[k] = '';
+    });
+    const hasAnySec = Boolean(p.sections.intro || p.sections.overview || p.sections.details3 || p.sections.details4);
+    if (!hasAnySec && typeof p.content === 'string' && p.content.trim()) {
+      const blocks = p.content.trim().split(/\n\s*\n/);
+      p.sections.intro = blocks[0] || '';
+      p.sections.overview = blocks[1] || '';
+      p.sections.details3 = blocks[2] || '';
+      p.sections.details4 = blocks.slice(3).join('\n\n') || '';
+    }
+    ['intro', 'overview', 'details3', 'details4'].forEach(k => {
+      if (!p.sectionsHtml[k] && p.sections[k]) {
+        p.sectionsHtml[k] = plainTextToSafeRichHtml(p.sections[k]);
+      }
+    });
+    p.content = [p.sections.intro, p.sections.overview, p.sections.details3, p.sections.details4]
+      .map(s => String(s || '').trim())
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
+  function inferChapterKind(ch) {
+    if (ch.kind === 't1' || ch.kind === 't2') return ch.kind;
+    if (/大作文|Task\s*2|^T2/i.test(`${ch.code || ''} ${ch.title || ''}`)) return 't2';
+    return 't1';
+  }
+
+  function ensureNotebookData(targetStore) {
+    if (!targetStore.notebook || !Array.isArray(targetStore.notebook.chapters) || !targetStore.notebook.chapters.length) {
+      const chapters = DEFAULT_NOTEBOOK_CHAPTERS.map(ch => ({
+        id: ch.id,
+        kind: ch.kind || 't1',
+        code: ch.code,
+        title: ch.title,
+        status: 'todo',
+        updatedAt: 0,
+        pages: [createBlankNotebookPage(ch.title, 1)]
+      }));
+      targetStore.notebook = {
+        activeKind: 't1',
+        activeChapterId: chapters[0].id,
+        activePageByChapter: { [chapters[0].id]: chapters[0].pages[0].id },
+        chapters
+      };
+      return;
+    }
+    const nb = targetStore.notebook;
+    if (!nb.activePageByChapter || typeof nb.activePageByChapter !== 'object') nb.activePageByChapter = {};
+    DEFAULT_NOTEBOOK_CHAPTERS.forEach((def, idx) => {
+      if (!nb.chapters.some(c => c.id === def.id)) {
+        nb.chapters.splice(Math.min(idx, nb.chapters.length), 0, {
+          id: def.id,
+          kind: def.kind || 't1',
+          code: def.code,
+          title: def.title,
+          status: 'todo',
+          updatedAt: 0,
+          pages: [createBlankNotebookPage(def.title, 1)]
+        });
+      }
+    });
+    nb.chapters.forEach(ch => {
+      ch.kind = inferChapterKind(ch);
+      if (!Array.isArray(ch.pages) || !ch.pages.length) {
+        ch.pages = [createBlankNotebookPage(ch.title, 1)];
+      }
+      ch.pages.forEach(p => {
+        if (!Array.isArray(p.images)) p.images = [];
+        if (typeof p.promptNote !== 'string') p.promptNote = '';
+        if (typeof p.content !== 'string') p.content = '';
+        normalizeNotebookPageSections(p);
+      });
+    });
+    if (!nb.activeChapterId || !nb.chapters.some(c => c.id === nb.activeChapterId)) {
+      nb.activeChapterId = nb.chapters[0].id;
+    }
+    const curCh = nb.chapters.find(c => c.id === nb.activeChapterId) || nb.chapters[0];
+    if (nb.activeKind !== 't1' && nb.activeKind !== 't2') {
+      nb.activeKind = curCh ? curCh.kind : 't1';
+    }
+  }
+
   function loadStore() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -161,16 +445,17 @@
           if (!parsed.corpusProgress || typeof parsed.corpusProgress !== 'object') parsed.corpusProgress = {};
           if (!Array.isArray(parsed.customCorpus)) parsed.customCorpus = [];
           if (!Array.isArray(parsed.errorLog)) parsed.errorLog = [];
-          if (!['writing', 'corpus', 'errlog'].includes(parsed.ieltsSubView)) parsed.ieltsSubView = 'writing';
+          ensureNotebookData(parsed);
+          if (!['writing', 'corpus', 'errlog', 'notebook'].includes(parsed.ieltsSubView)) parsed.ieltsSubView = 'writing';
           return parsed;
         }
       }
     } catch (_) {}
 
     const firstDraft = createBlankDraft('t2');
-    return {
+    const initObj = {
       activeMode: 'ielts',
-      ieltsSubView: 'writing',
+      ieltsSubView: 'notebook',
       activeDraftId: firstDraft.id,
       drafts: [firstDraft],
       cards: JSON.parse(JSON.stringify(Prompts.DEMO_DATA.starter_cards)),
@@ -179,6 +464,8 @@
       customCorpus: [],
       errorLog: []
     };
+    ensureNotebookData(initObj);
+    return initObj;
   }
 
   function saveStore(skipCloud) {
@@ -187,6 +474,8 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
       const el = document.getElementById('autosaveStatus');
       if (el) el.textContent = '已自动保存 · ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+      const nbEl = document.getElementById('nbAutosaveHint');
+      if (nbEl) nbEl.textContent = '✓ 已自动保存 · ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
       if (!skipCloud && typeof scheduleCloudPush === 'function') scheduleCloudPush();
     } catch (_) {
       showToast('⚠️ 本地存储空间接近上限，建议移除过大的图表原图或导出备份。');
@@ -246,20 +535,25 @@
     reachedCelebratedForDraft: {},
     lastWordMilestone: 0,
     lastFrostKeyTs: 0,
-    // Corpus Studio state
+    // Corpus Studio & Today Menu state
     corpusRegFilter: 'all',
     corpusStatusFilter: 'all',
     corpusSearch: '',
     corpusMaskTerm: false,
     activeCorpusId: '',
-    peekExample: false,
+    hideCorpusExample: false,
     showHints: false,
     showHistory: false,
     latestCorpusGradeById: {},
+    writingMenuPeekId: '',
+    nbMenuPeekId: '',
+    menuHitNotifiedKey: {},
     // Error & Review Log state
     errLogDateFilter: 'all',
     errLogKindFilter: 'all',
-    errLogSearch: ''
+    errLogSearch: '',
+    // Notebook Highlighter state ('green' | 'yellow' | 'pink' | 'clear' | '')
+    activeHighlighterPen: ''
   };
 
   /* ================= 2. Utilities ================= */
@@ -303,6 +597,21 @@
     if (!text || !text.trim()) return 0;
     const matches = text.trim().match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g);
     return matches ? matches.length : 0;
+  }
+
+  function countEnglishSentences(text) {
+    if (!text || !text.trim()) return 0;
+    const cleaned = text
+      .trim()
+      .replace(/\d+\.\d+/g, '0')
+      .replace(/\b(?:e\.g|i\.e|U\.K|U\.S|vs|etc)\./gi, 'abbr');
+    const lines = cleaned.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    let count = 0;
+    lines.forEach(line => {
+      const parts = line.split(/[.!?]+/).map(s => s.trim()).filter(s => /[A-Za-z]/.test(s));
+      count += Math.max(parts.length, /[A-Za-z]/.test(line) ? 1 : 0);
+    });
+    return count;
   }
 
   function countParagraphs(text) {
@@ -445,20 +754,43 @@
     }
   }
 
-  function renderWeatherBadgesAndSyncScene() {
-    // 1. 静默无字攀枝花小图标
+  function getBeijingTimeHHMM() {
+    try {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Shanghai',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).format(new Date());
+    } catch (_) {
+      const now = new Date();
+      const cstHour = String((now.getUTCHours() + 8) % 24).padStart(2, '0');
+      const cstMin = String(now.getUTCMinutes()).padStart(2, '0');
+      return `${cstHour}:${cstMin}`;
+    }
+  }
+
+  function updatePzhClockAndBadge() {
     const pzhGlyph = $('pzhWeatherGlyph');
+    const pzhLbl = $('pzhWeatherLabel');
     const pzhBtn = $('pzhSilentBadge');
+    const bjTime = getBeijingTimeHHMM();
     if (pzhGlyph && pzhBtn) {
+      pzhBtn.removeAttribute('title');
       if (atmos.cachedPzhWeather) {
         const mapped = wmoToIconAndScene(atmos.cachedPzhWeather.code, atmos.cachedPzhWeather.isDay);
         pzhGlyph.textContent = mapped.icon;
-        pzhBtn.title = `${atmos.cachedPzhWeather.temp}°C`;
+        if (pzhLbl) pzhLbl.textContent = `${bjTime} · ${atmos.cachedPzhWeather.temp}°`;
       } else {
         pzhGlyph.textContent = fallbackPzhIconByChinaClock();
-        pzhBtn.title = '';
+        if (pzhLbl) pzhLbl.textContent = bjTime;
       }
     }
+  }
+
+  function renderWeatherBadgesAndSyncScene() {
+    // 1. 远方实时北京时间 + 气温胶囊（无任何城市字样）
+    updatePzhClockAndBadge();
 
     // 2. 主城市天气胶囊与窗景决策
     let effectiveScene = atmos.sceneMode;
@@ -1824,7 +2156,8 @@
         bmetHistory: store.bmetHistory || [],
         corpusProgress: store.corpusProgress || {},
         customCorpus: store.customCorpus || [],
-        errorLog: store.errorLog || []
+        errorLog: store.errorLog || [],
+        notebook: store.notebook || null
       }
     };
     // 重要安全策略：绝不把 AIzaSy... 等 API Key 写入 GitHub Gist，防止触发 GitHub Secret Scanning 导致 Google 自动把 Key 作废！
@@ -1864,6 +2197,8 @@
         const hintSet = Array.from(new Set([...(lp.aiHints || []), ...(rp.aiHints || [])]));
         mergedCP[cid] = {
           status: newer.status || 'todo',
+          masteredDate: newer.masteredDate || lp.masteredDate || rp.masteredDate || '',
+          usedInEssayCount: Math.max(lp.usedInEssayCount || 0, rp.usedInEssayCount || 0),
           draftSentence: newer.draftSentence || '',
           attempts: mergedAttempts,
           aiHints: hintSet,
@@ -1932,6 +2267,42 @@
       store.activeDraftId = store.drafts[0].id;
     }
 
+    // 5. 合并课堂习题本 notebook（逐章节、逐页按 updatedAt 保留最新内容与截图）
+    if (rs.notebook && Array.isArray(rs.notebook.chapters)) {
+      ensureNotebookData(store);
+      const localNb = store.notebook;
+      const localChMap = new Map(localNb.chapters.map(c => [c.id, c]));
+      rs.notebook.chapters.forEach(rch => {
+        if (!rch || !rch.id) return;
+        const lch = localChMap.get(rch.id);
+        if (!lch) {
+          localNb.chapters.push(rch);
+          changed = true;
+        } else {
+          if ((rch.updatedAt || 0) > (lch.updatedAt || 0) && rch.status) {
+            lch.status = rch.status;
+            lch.updatedAt = rch.updatedAt;
+            changed = true;
+          }
+          const lPageMap = new Map((lch.pages || []).map(p => [p.id, p]));
+          (rch.pages || []).forEach(rp => {
+            if (!rp || !rp.id) return;
+            const lp = lPageMap.get(rp.id);
+            const rpHasData = Boolean((rp.content && rp.content.trim()) || (rp.promptNote && rp.promptNote.trim()) || (rp.images && rp.images.length));
+            if (!lp) {
+              if (rpHasData) {
+                lch.pages.push(rp);
+                changed = true;
+              }
+            } else if ((rp.updatedAt || 0) > (lp.updatedAt || 0)) {
+              Object.assign(lp, rp);
+              changed = true;
+            }
+          });
+        }
+      });
+    }
+
     store._updatedAt = Math.max(store._updatedAt || 0, rs._updatedAt || 0);
     if (changed) {
       saveStore(true);
@@ -1948,7 +2319,7 @@
     store = Object.assign(loadStore(), {
       _updatedAt: rs._updatedAt || Date.now(),
       activeMode: (rs.activeMode && rs.activeMode !== 'vault') ? rs.activeMode : 'ielts',
-      ieltsSubView: ['writing', 'corpus', 'errlog'].includes(rs.ieltsSubView) ? rs.ieltsSubView : 'writing',
+      ieltsSubView: ['writing', 'corpus', 'errlog', 'notebook'].includes(rs.ieltsSubView) ? rs.ieltsSubView : 'writing',
       activeDraftId: rs.activeDraftId || '',
       drafts: (Array.isArray(rs.drafts) && rs.drafts.length) ? rs.drafts : [createBlankDraft('t2')],
       cards: Array.isArray(rs.cards) ? rs.cards : [],
@@ -1956,8 +2327,10 @@
       corpusProgress: (rs.corpusProgress && typeof rs.corpusProgress === 'object') ? rs.corpusProgress : {},
       customCorpus: Array.isArray(rs.customCorpus) ? rs.customCorpus : [],
       errorLog: Array.isArray(rs.errorLog) ? rs.errorLog : [],
+      notebook: rs.notebook || store.notebook,
       _errLogBackfilled: true
     });
+    ensureNotebookData(store);
     if (!store.drafts.some(d => d.id === store.activeDraftId) && store.drafts[0]) {
       store.activeDraftId = store.drafts[0].id;
     }
@@ -2201,6 +2574,8 @@
         b.classList.toggle('active', b.dataset.task === 'corpus');
       } else if (store.ieltsSubView === 'errlog') {
         b.classList.toggle('active', b.dataset.task === 'errlog');
+      } else if (store.ieltsSubView === 'notebook') {
+        b.classList.toggle('active', b.dataset.task === 'notebook');
       } else {
         b.classList.toggle('active', b.dataset.task === d.taskType);
       }
@@ -2286,6 +2661,7 @@
 
     $('paraCountText').textContent = `${paras} 段落`;
     updateUntangleLoom();
+    renderWritingTodayMenu(Boolean(fromTyping));
 
     if (fromTyping) {
       const milestone = Math.floor(words / 15);
@@ -2451,6 +2827,38 @@
         </div>
       </div>
     `;
+    if (Array.isArray(data.target_chunks_check) && data.target_chunks_check.length) {
+      const allCorpus = getAllCorpusItems();
+      html += `
+        <div class="target-chunks-verify-card">
+          <div class="tcv-header">
+            <span>🎯 今日点菜的 ${data.target_chunks_check.length} 个语块用对了吗？</span>
+            <span class="muted-hint" style="font-weight:500;">实战用对即自动核销为「已用熟」</span>
+          </div>
+          ${data.target_chunks_check.map(chk => {
+            const matchedItem = allCorpus.find(x => x.id === chk.id || x.term.toLowerCase() === String(chk.term || '').toLowerCase());
+            const ok = Boolean(chk.used_correctly);
+            const used = Boolean(chk.used_in_draft) || ok;
+            const dt = chk._autoUpgradedDate || matchedItem?.masteredDate || '';
+            const itemCls = ok ? 'tcv-ok' : (used ? 'tcv-err' : '');
+            const badgeHtml = ok
+              ? `<span class="tcv-badge b-ok">✅ 用对了 · 已用熟${dt ? `（${esc(dt)}）` : ''}</span>`
+              : (used
+                ? `<span class="tcv-badge b-warn">⚠️ 有尝试但搭配需修正</span>`
+                : `<span class="tcv-badge b-miss">⭕ 本篇未用上</span>`);
+            return `
+              <div class="tcv-item ${itemCls}">
+                <div class="tcv-top">
+                  <span class="tcv-term">${esc(chk.term || matchedItem?.term || '')}</span>
+                  ${badgeHtml}
+                </div>
+                ${chk.comment ? `<div class="tcv-comment">${esc(chk.comment)}</div>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
     if (Array.isArray(data.criteria) && data.criteria.length) {
       html += `<div class="res-section"><div class="res-sec-title"><span>📊 考官四维分项诊断</span></div><div class="criteria-grid-2">${data.criteria.map(c => `<div class="crit-card"><div class="crit-head"><span class="crit-name">${esc(c.label || c.code)}</span><span class="crit-score">${esc(c.band || '-')}</span></div><div class="crit-text">${esc(c.diagnosis || '')}</div></div>`).join('')}</div></div>`;
     }
@@ -2505,20 +2913,62 @@
     `;
   }
 
-  /* ================= 7B. IELTS Personal Corpus & Sentence Drill Studio ================= */
-  function ensureCorpusProgress(id, defaultStatus) {
+  /* ================= 7B. IELTS Personal Corpus, Today's Menu & Shell-Swap Studio ================= */
+  function syncInitialCorpusMasteryFromVault() {
+    if (!store.corpusProgress || typeof store.corpusProgress !== 'object') {
+      store.corpusProgress = {};
+    }
+    if (store._corpusSync21V1) return;
+    store._corpusSync21V1 = true;
+
+    // 同步素材页已标为「能造句（12-07）」的条目为「已用熟（12-07）」
+    ['ck_w_01', 'ck_w_02', 'ck_w_18', 'ck_s_06'].forEach(cid => {
+      if (!store.corpusProgress[cid]) {
+        store.corpusProgress[cid] = {
+          status: 'mastered',
+          masteredDate: '12-07',
+          usedInEssayCount: 1,
+          draftSentence: '',
+          attempts: [],
+          aiHints: [],
+          updatedAt: Date.now()
+        };
+      } else {
+        if (cid === 'ck_w_01' || cid === 'ck_w_02') {
+          store.corpusProgress[cid].status = 'mastered';
+        }
+        if (store.corpusProgress[cid].status === 'mastered' && !store.corpusProgress[cid].masteredDate) {
+          store.corpusProgress[cid].masteredDate = '12-07';
+        }
+      }
+    });
+    saveStore(true);
+  }
+
+  function ensureCorpusProgress(id, defaultStatus, defaultMasteredDate) {
     if (!store.corpusProgress || typeof store.corpusProgress !== 'object') {
       store.corpusProgress = {};
     }
     if (!store.corpusProgress[id]) {
+      const isMast = defaultStatus === 'mastered';
       store.corpusProgress[id] = {
-        status: defaultStatus === 'mastered' ? 'mastered' : 'todo',
+        status: isMast ? 'mastered' : 'todo',
+        masteredDate: isMast ? (defaultMasteredDate || '') : '',
+        usedInEssayCount: isMast ? 1 : 0,
         draftSentence: '',
         attempts: [],
         aiHints: []
       };
     }
     return store.corpusProgress[id];
+  }
+
+  function formatCorpusStatusText(item, compact) {
+    if (item && item.status === 'mastered') {
+      const dt = item.masteredDate ? `（${item.masteredDate}）` : '';
+      return compact ? `✅ 已用熟${dt}` : `✅ 状态：已用熟${dt}（点击可改回待使用）`;
+    }
+    return compact ? '⏳ 待使用' : '⏳ 状态：待使用（实战用对自动升为已用熟，也可点此手动切换）';
   }
 
   function getAllCorpusItems() {
@@ -2531,25 +2981,320 @@
     return combined.map(raw => {
       const prog = store.corpusProgress && store.corpusProgress[raw.id];
       const status = prog?.status || (raw.defaultStatus === 'mastered' ? 'mastered' : 'todo');
+      const masteredDate = prog?.masteredDate || (status === 'mastered' ? (raw.defaultMasteredDate || '') : '');
+      const usedInEssayCount = Number(prog?.usedInEssayCount || 0);
       const attempts = Array.isArray(prog?.attempts) ? prog.attempts : [];
       const draftSentence = typeof prog?.draftSentence === 'string' ? prog.draftSentence : '';
       const aiHints = Array.isArray(prog?.aiHints) ? prog.aiHints : [];
       const baseHints = Array.isArray(raw.topicHints) ? raw.topicHints : [];
+      const defaultTags = raw.register === 'speaking'
+        ? ['speaking']
+        : (raw.alsoSpoken ? ['t1', 't2', 'speaking'] : ['t1', 't2']);
       return {
         id: raw.id,
         isCustom: Boolean(raw.isCustom),
         register: raw.register === 'speaking' ? 'speaking' : 'writing',
         alsoSpoken: Boolean(raw.alsoSpoken),
+        taskTags: Array.isArray(raw.taskTags) && raw.taskTags.length ? raw.taskTags : defaultTags,
+        matchPatterns: Array.isArray(raw.matchPatterns) ? raw.matchPatterns : [],
+        shellFrame: raw.shellFrame || '',
+        shellSwaps: Array.isArray(raw.shellSwaps) ? raw.shellSwaps : [],
         term: raw.term || '',
         zh: raw.zh || '',
         example: raw.example || '',
         origin: raw.origin || '',
         status,
+        masteredDate,
+        usedInEssayCount,
         draftSentence,
         attempts,
         allHints: [...baseHints, ...aiHints]
       };
     });
+  }
+
+  /* ---- 🎯 写前「今日点菜」选词器 + 写中「实时词干检测变绿」 + 写后自动核销 ---- */
+  function getEligiblePoolsForTask(taskType) {
+    const t = taskType || 't2';
+    const all = getAllCorpusItems();
+    let primary = [];
+    let secondary = [];
+
+    if (t === 't1') {
+      primary = all.filter(it => it.taskTags.includes('t1'));
+      secondary = all.filter(it => it.register === 'writing' && !it.taskTags.includes('t1'));
+    } else if (t === 't2') {
+      primary = all.filter(it => it.taskTags.includes('t2'));
+      secondary = all.filter(it => it.register === 'writing' && !it.taskTags.includes('t2'));
+    } else {
+      primary = all.filter(it => it.taskTags.includes('speaking') || it.register === 'speaking' || it.alsoSpoken);
+      secondary = all.filter(it => !primary.some(p => p.id === it.id));
+    }
+    return { primary, secondary, all };
+  }
+
+  function pickRandomFromPool(list, count, excludeSet) {
+    const avail = list.filter(it => !excludeSet.has(it.id));
+    const shuffled = avail.slice();
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = shuffled[i];
+      shuffled[i] = shuffled[j];
+      shuffled[j] = tmp;
+    }
+    const picked = shuffled.slice(0, count);
+    picked.forEach(p => excludeSet.add(p.id));
+    return picked.map(p => p.id);
+  }
+
+  function pickTargetChunkIdsForTask(taskType, count, excludeIds) {
+    const { primary, secondary } = getEligiblePoolsForTask(taskType);
+    const ex = new Set(Array.isArray(excludeIds) ? excludeIds : []);
+    const result = [];
+
+    // 1) 优先从完全匹配当前题型的「待使用 (todo)」池里挑
+    const primTodo = primary.filter(it => it.status === 'todo');
+    result.push(...pickRandomFromPool(primTodo, count - result.length, ex));
+
+    // 2) 若排除旧词后不够，允许从同题型 todo 其余项补齐
+    if (result.length < count && primTodo.length > result.length) {
+      const keepEx = new Set(result);
+      result.push(...pickRandomFromPool(primTodo, count - result.length, keepEx));
+    }
+
+    // 3) 若当前题型 todo 不足 2 个，从相近语体 todo 补充
+    if (result.length < count) {
+      const secTodo = secondary.filter(it => it.status === 'todo');
+      result.push(...pickRandomFromPool(secTodo, count - result.length, ex));
+    }
+
+    // 4) 若所有待使用都用熟清空了，从当前题型「已用熟」里抽 2 个温故防忘
+    if (result.length < count) {
+      const primMast = primary.filter(it => it.status === 'mastered');
+      result.push(...pickRandomFromPool(primMast, count - result.length, ex));
+    }
+
+    return result.slice(0, count);
+  }
+
+  function ensureTargetChunksOnHolder(holderObj, taskType) {
+    if (!holderObj) return [];
+    const allMap = new Map(getAllCorpusItems().map(it => [it.id, it]));
+    let ids = Array.isArray(holderObj.targetChunkIds)
+      ? holderObj.targetChunkIds.filter(id => allMap.has(id))
+      : [];
+
+    if (ids.length > 2) ids = ids.slice(0, 2);
+    if (ids.length < 2) {
+      const added = pickTargetChunkIdsForTask(taskType, 2 - ids.length, ids);
+      ids = [...ids, ...added];
+      holderObj.targetChunkIds = ids;
+    }
+    return ids.map(id => allMap.get(id)).filter(Boolean);
+  }
+
+  function cleanInsertableChunkSnippet(term) {
+    return String(term || '')
+      .replace(/（[^）]*）/g, '')
+      .replace(/\([^)]*\)/g, '')
+      .replace(/\+\s*[\u4e00-\u9fa5A-Za-z]+/g, '')
+      .replace(/[…]+/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
+  function renderTodayMenuWidget(opts) {
+    const {
+      holderObj,
+      taskType,
+      textContent,
+      pillsElId,
+      peekElId,
+      peekStateKey,
+      scopePrefix,
+      allowQuickMaster,
+      allowInsertToDraft,
+      fromTyping
+    } = opts;
+
+    const pillsBox = $(pillsElId);
+    const peekBox = $(peekElId);
+    if (!pillsBox || !holderObj) return;
+
+    const chunks = ensureTargetChunksOnHolder(holderObj, taskType);
+    if (!chunks.length) {
+      pillsBox.innerHTML = `<span class="muted-hint">暂无匹配语块</span>`;
+      if (peekBox) peekBox.classList.add('hidden');
+      return;
+    }
+
+    const matcher = (window.StudioCorpus && typeof window.StudioCorpus.doesTextMatchChunk === 'function')
+      ? window.StudioCorpus.doesTextMatchChunk
+      : ((txt, ck) => String(txt || '').toLowerCase().includes(String(ck.term || '').toLowerCase()));
+
+    const activePeekId = ui[peekStateKey] || '';
+
+    pillsBox.innerHTML = chunks.map((ck, slotIdx) => {
+      const isHit = matcher(textContent, ck);
+      const hitKey = `${holderObj.id || scopePrefix}::${ck.id}`;
+      if (fromTyping && isHit && !ui.menuHitNotifiedKey[hitKey]) {
+        ui.menuHitNotifiedKey[hitKey] = true;
+        pulseDoodleBump();
+        showToast(`✅ 已检测到目标语块「${ck.term}」！`);
+      } else if (!isHit && ui.menuHitNotifiedKey[hitKey]) {
+        delete ui.menuHitNotifiedKey[hitKey];
+      }
+
+      const isPeeking = activePeekId === ck.id;
+      const mastTag = ck.status === 'mastered' ? ` <span style="opacity:0.78; font-weight:500;">(已用熟)</span>` : '';
+      const quickMasterBtn = (allowQuickMaster && isHit && ck.status !== 'mastered')
+        ? `<button type="button" class="menu-chip-master-btn" data-menu-master-id="${esc(ck.id)}" data-menu-scope="${esc(scopePrefix)}" title="本篇课堂练习已正确用掉，点击核销为「已用熟」">✓ 核销</button>`
+        : '';
+
+      return `
+        <div class="menu-chunk-chip ${isHit ? 'is-hit' : ''} ${isPeeking ? 'is-peeking' : ''}">
+          <button type="button" class="menu-chip-main" data-menu-peek-id="${esc(ck.id)}" data-menu-scope="${esc(scopePrefix)}" title="点击看 1 秒原例句与用法提醒">
+            <span class="menu-chip-status">${isHit ? '✅' : '⭕'}</span>
+            <span class="menu-chip-term">${esc(ck.term)}${mastTag}</span>
+          </button>
+          ${quickMasterBtn}
+          <button type="button" class="menu-chip-swap" data-menu-swap-slot="${slotIdx}" data-menu-scope="${esc(scopePrefix)}" title="换一个待使用语块">↻</button>
+        </div>
+      `;
+    }).join('');
+
+    if (peekBox) {
+      const peekChunk = chunks.find(c => c.id === activePeekId);
+      if (!peekChunk) {
+        peekBox.classList.add('hidden');
+        peekBox.innerHTML = '';
+      } else {
+        peekBox.classList.remove('hidden');
+        const insSnippet = cleanInsertableChunkSnippet(peekChunk.term);
+        peekBox.innerHTML = `
+          <div class="today-peek-main">
+            <div class="today-peek-ex">📖 原例句：${esc(peekChunk.example || '暂无原例句')}</div>
+            ${peekChunk.zh ? `<div class="today-peek-zh">💡 ${esc(peekChunk.zh)}${peekChunk.origin ? ` · 出处：${esc(peekChunk.origin)}` : ''}</div>` : ''}
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+            ${allowInsertToDraft && insSnippet ? `<button type="button" class="btn xs outline" data-menu-insert-snippet="${esc(insSnippet)}">↙ 插入词干</button>` : ''}
+            <button type="button" class="btn xs ghost" data-menu-close-peek="${esc(scopePrefix)}">收起 ✕</button>
+          </div>
+        `;
+      }
+    }
+  }
+
+  function renderWritingTodayMenu(fromTyping) {
+    const d = getActiveDraft();
+    if (!d) return;
+    renderTodayMenuWidget({
+      holderObj: d,
+      taskType: d.taskType || 't2',
+      textContent: d.draft || '',
+      pillsElId: 'todayMenuPills',
+      peekElId: 'todayMenuPeek',
+      peekStateKey: 'writingMenuPeekId',
+      scopePrefix: 'writing',
+      allowQuickMaster: false,
+      allowInsertToDraft: true,
+      fromTyping: Boolean(fromTyping)
+    });
+  }
+
+  function renderNotebookTodayMenu(fromTyping) {
+    if (!$('nbTodayMenuPills')) return;
+    const ch = getActiveNotebookChapter();
+    const page = getActiveNotebookPage();
+    if (!ch || !page) return;
+    normalizeNotebookPageSections(page);
+    const kind = ch.kind === 't2' ? 't2' : 't1';
+    renderTodayMenuWidget({
+      holderObj: page,
+      taskType: kind,
+      textContent: page.content || '',
+      pillsElId: 'nbTodayMenuPills',
+      peekElId: 'nbTodayMenuPeek',
+      peekStateKey: 'nbMenuPeekId',
+      scopePrefix: 'notebook',
+      allowQuickMaster: true,
+      allowInsertToDraft: false,
+      fromTyping: Boolean(fromTyping)
+    });
+  }
+
+  function swapMenuChunkSlot(scopePrefix, slotIdx) {
+    const isNb = scopePrefix === 'notebook';
+    const holder = isNb ? getActiveNotebookPage() : getActiveDraft();
+    const taskType = isNb ? (getActiveNotebookChapter().kind === 't2' ? 't2' : 't1') : (holder.taskType || 't2');
+    ensureTargetChunksOnHolder(holder, taskType);
+    const currentIds = Array.isArray(holder.targetChunkIds) ? holder.targetChunkIds.slice() : [];
+    const replacement = pickTargetChunkIdsForTask(taskType, 1, currentIds);
+    if (replacement.length) {
+      const oldId = currentIds[slotIdx];
+      currentIds[slotIdx] = replacement[0];
+      holder.targetChunkIds = currentIds;
+      holder.updatedAt = Date.now();
+      const peekKey = isNb ? 'nbMenuPeekId' : 'writingMenuPeekId';
+      if (ui[peekKey] === oldId) ui[peekKey] = '';
+      saveStore();
+      if (isNb) renderNotebookTodayMenu(false);
+      else renderWritingTodayMenu(false);
+    } else {
+      showToast('当前题型没有其他可替换的语块啦');
+    }
+  }
+
+  function refreshAllMenuChunks(scopePrefix) {
+    const isNb = scopePrefix === 'notebook';
+    const holder = isNb ? getActiveNotebookPage() : getActiveDraft();
+    const taskType = isNb ? (getActiveNotebookChapter().kind === 't2' ? 't2' : 't1') : (holder.taskType || 't2');
+    const prevIds = Array.isArray(holder.targetChunkIds) ? holder.targetChunkIds : [];
+    holder.targetChunkIds = pickTargetChunkIdsForTask(taskType, 2, prevIds);
+    holder.updatedAt = Date.now();
+    ui[isNb ? 'nbMenuPeekId' : 'writingMenuPeekId'] = '';
+    saveStore();
+    if (isNb) renderNotebookTodayMenu(false);
+    else renderWritingTodayMenu(false);
+    showToast('🎯 已为你换了一组今日必用语块');
+  }
+
+  function markChunkMasteredWithTodayDate(chunkId) {
+    const all = getAllCorpusItems();
+    const target = all.find(x => x.id === chunkId);
+    if (!target) return null;
+    const prog = ensureCorpusProgress(chunkId, target.status, target.masteredDate);
+    const dt = shortMonthDayStr();
+    prog.status = 'mastered';
+    prog.masteredDate = prog.masteredDate || dt;
+    prog.usedInEssayCount = (prog.usedInEssayCount || 0) + 1;
+    prog.updatedAt = Date.now();
+    return { term: target.term, date: prog.masteredDate };
+  }
+
+  function applyReviewTargetChunksAutoMastery(draftObj, reviewData) {
+    if (!reviewData || !Array.isArray(reviewData.target_chunks_check)) return [];
+    const all = getAllCorpusItems();
+    const upgradedNames = [];
+
+    reviewData.target_chunks_check.forEach(entry => {
+      if (!entry || !entry.used_correctly) return;
+      const hit = all.find(x =>
+        (entry.id && x.id === entry.id) ||
+        (entry.term && x.term.toLowerCase() === String(entry.term).trim().toLowerCase())
+      );
+      if (!hit) return;
+      const wasTodo = hit.status !== 'mastered';
+      const res = markChunkMasteredWithTodayDate(hit.id);
+      if (res) {
+        entry._autoUpgradedDate = res.date;
+        if (wasTodo) upgradedNames.push(res.term);
+      }
+    });
+
+    updateCorpusBadges();
+    renderWritingTodayMenu(false);
+    return upgradedNames;
   }
 
   function getCorpusRegisterBadgeHtml(item) {
@@ -2571,7 +3316,7 @@
     if (badge) badge.textContent = String(todoCount);
 
     const summary = $('corpusProgressSummary');
-    if (summary) summary.textContent = `能造句 ${masteredCount} / ${all.length}（待造句 ${todoCount}）`;
+    if (summary) summary.textContent = `已用熟 ${masteredCount} / ${all.length}（待使用 ${todoCount}）`;
 
     // Update counts on filter tabs
     const regTabs = $('corpusRegisterTabs');
@@ -2616,6 +3361,7 @@
     const isWriting = sub === 'writing';
     const isCorpus = sub === 'corpus';
     const isErrLog = sub === 'errlog';
+    const isNotebook = sub === 'notebook';
     const d = getActiveDraft();
 
     document.querySelectorAll('.task-btn').forEach(b => {
@@ -2623,10 +3369,14 @@
         b.classList.toggle('active', b.dataset.task === 'corpus');
       } else if (isErrLog) {
         b.classList.toggle('active', b.dataset.task === 'errlog');
+      } else if (isNotebook) {
+        b.classList.toggle('active', b.dataset.task === 'notebook');
       } else {
         b.classList.toggle('active', b.dataset.task === d.taskType);
       }
     });
+
+    if ($('ieltsBandSelectorWrap')) $('ieltsBandSelectorWrap').classList.toggle('hidden', isNotebook || isErrLog);
 
     if ($('ieltsWritingStudio')) $('ieltsWritingStudio').classList.toggle('hidden', !isWriting);
     if ($('ieltsDraftSubbarRight')) $('ieltsDraftSubbarRight').classList.toggle('hidden', !isWriting);
@@ -2638,12 +3388,17 @@
     if ($('ieltsErrLogStudio')) $('ieltsErrLogStudio').classList.toggle('hidden', !isErrLog);
     if ($('ieltsErrLogSubbarRight')) $('ieltsErrLogSubbarRight').classList.toggle('hidden', !isErrLog);
 
+    if ($('ieltsNotebookStudio')) $('ieltsNotebookStudio').classList.toggle('hidden', !isNotebook);
+    if ($('ieltsNotebookSubbarRight')) $('ieltsNotebookSubbarRight').classList.toggle('hidden', !isNotebook);
+
     updateCorpusBadges();
     updateErrorLogBadge();
     if (isCorpus) {
       renderCorpusStudio(false);
     } else if (isErrLog) {
       renderErrorLogStudio();
+    } else if (isNotebook) {
+      renderNotebookStudio();
     }
   }
 
@@ -2677,11 +3432,11 @@
     box.innerHTML = filtered.map(it => {
       const activeCls = it.id === ui.activeCorpusId ? 'active' : '';
       const statusCls = it.status === 'mastered' ? 'is-mastered' : 'is-todo';
-      const statusTxt = it.status === 'mastered' ? '✅ 能造句' : '⏳ 待造句';
+      const statusTxt = formatCorpusStatusText(it, true);
       const alsoSpokenText = (it.register === 'writing' && it.alsoSpoken)
         ? `<span style="font-size:12px; color:var(--amber-ink); font-weight:600;">（口语也能用）</span>`
         : '';
-      const attemptInfo = it.attempts.length ? ` · 已练 ${it.attempts.length} 句` : '';
+      const attemptInfo = it.attempts.length ? ` · 已练 ${it.attempts.length} 次` : '';
 
       return `
         <div class="corpus-item-row ${activeCls}" data-select-corpus="${esc(it.id)}" role="option" aria-selected="${it.id === ui.activeCorpusId}">
@@ -2697,7 +3452,7 @@
               ${attemptInfo ? `<span>${esc(attemptInfo)}</span>` : ''}
             </div>
           </div>
-          <button type="button" class="mini-status-pill ${statusCls}" data-toggle-corpus-status="${esc(it.id)}" title="点击切换「待造句 / 能造句」">${statusTxt}</button>
+          <button type="button" class="mini-status-pill ${statusCls}" data-toggle-corpus-status="${esc(it.id)}" title="点击切换「待使用 / 已用熟」">${esc(statusTxt)}</button>
         </div>
       `;
     }).join('');
@@ -2708,7 +3463,7 @@
     const switched = ui.activeCorpusId !== id;
     ui.activeCorpusId = id;
     if (switched) {
-      ui.peekExample = false;
+      ui.hideCorpusExample = false;
       ui.showHints = false;
       ui.showHistory = false;
     }
@@ -2721,13 +3476,39 @@
     }
   }
 
+  function formatShellFrameRichHtml(frameStr) {
+    return esc(frameStr || '').replace(/\[([^\]]+)\]/g, '<span class="shell-slot-tag">[$1]</span>');
+  }
+
+  function fillShellFrameIntoCorpusInput(item) {
+    if (!item || !$('corpusSentenceInput')) return;
+    const frame = (window.StudioCorpus && typeof window.StudioCorpus.getShellFrameForChunk === 'function')
+      ? window.StudioCorpus.getShellFrameForChunk(item)
+      : (item.shellFrame || item.example || '');
+    if (!frame) return;
+
+    const inp = $('corpusSentenceInput');
+    inp.value = frame;
+    const prog = ensureCorpusProgress(item.id, item.status, item.masteredDate);
+    prog.draftSentence = frame;
+    prog.updatedAt = Date.now();
+    saveStore();
+
+    inp.focus();
+    // 自动高亮选中第一个 [ ... ] 槽位，直接敲键盘即可替换！
+    const firstBracketMatch = frame.match(/\[[^\]]+\]/);
+    if (firstBracketMatch && typeof firstBracketMatch.index === 'number') {
+      inp.setSelectionRange(firstBracketMatch.index, firstBracketMatch.index + firstBracketMatch[0].length);
+    }
+  }
+
   function renderCorpusFocusPanel(preserveRightState) {
     const all = getAllCorpusItems();
     const item = all.find(x => x.id === ui.activeCorpusId);
     if (!item) return;
 
     if (!preserveRightState) {
-      ui.peekExample = false;
+      ui.hideCorpusExample = false;
       ui.showHints = false;
       ui.showHistory = false;
     }
@@ -2740,25 +3521,43 @@
     const stBtn = $('btnToggleCorpusStatus');
     const isMastered = item.status === 'mastered';
     stBtn.classList.toggle('is-mastered', isMastered);
-    stBtn.textContent = isMastered ? '✅ 状态：能造句（点击可改回待造句）' : '⏳ 状态：待造句（能盲造后点此改状态）';
+    stBtn.textContent = formatCorpusStatusText(item, false);
 
     const delBtn = $('btnDeleteCustomCorpus');
     if (delBtn) delBtn.classList.toggle('hidden', !item.isCustom);
 
     const termEl = $('corpusFocusTerm');
     termEl.innerHTML = `${esc(item.term)}${(item.register === 'writing' && item.alsoSpoken) ? '<span class="also-spoken-inline">（口语也能用）</span>' : ''}`;
-    $('corpusFocusZh').textContent = item.zh || '试着不看例句，用上面的语块造一个完整准确的句子。';
+    $('corpusFocusZh').textContent = item.zh || '对照下方原例句与挖空句架，换 1–2 个你熟悉的词即可轻松掌握。';
 
     const exEl = $('corpusFocusExample');
     const peekBtn = $('btnPeekCorpusExample');
     if (item.example) {
       peekBtn.classList.remove('hidden');
-      exEl.textContent = item.example;
-      exEl.classList.toggle('hidden', !ui.peekExample);
-      peekBtn.textContent = ui.peekExample ? '🙈 收起原库例句' : '👁️ 偷看原库例句';
+      exEl.textContent = `📖 原例句：${item.example}`;
+      exEl.classList.toggle('hidden', Boolean(ui.hideCorpusExample));
+      peekBtn.textContent = ui.hideCorpusExample ? '👁️ 显示原例句' : '🙈 遮住例句盲测';
     } else {
       peekBtn.classList.add('hidden');
       exEl.classList.add('hidden');
+    }
+
+    // 🐚 换壳改写句架与熟悉替换词胶囊
+    const shellFrameEl = $('corpusShellFrameText');
+    const shellSwapsEl = $('corpusShellSwapsList');
+    if (shellFrameEl) {
+      const frameStr = (window.StudioCorpus && typeof window.StudioCorpus.getShellFrameForChunk === 'function')
+        ? window.StudioCorpus.getShellFrameForChunk(item)
+        : (item.shellFrame || item.example || '');
+      shellFrameEl.innerHTML = formatShellFrameRichHtml(frameStr);
+    }
+    if (shellSwapsEl) {
+      const swaps = (window.StudioCorpus && typeof window.StudioCorpus.getShellSwapsForChunk === 'function')
+        ? window.StudioCorpus.getShellSwapsForChunk(item)
+        : (item.shellSwaps || []);
+      shellSwapsEl.innerHTML = swaps.map(sw =>
+        `<button type="button" class="shell-swap-chip" data-pick-shell-swap="${esc(sw)}" title="点击填入句架并参考该熟悉词改写">${esc(sw)}</button>`
+      ).join('');
     }
 
     // Hints
@@ -2766,8 +3565,8 @@
     const toggleHintsBtn = $('btnToggleCorpusHints');
     hintsBox.classList.toggle('hidden', !ui.showHints);
     toggleHintsBtn.textContent = ui.showHints
-      ? '🔼 收起话题造句提醒'
-      : '💡 没造句思路？给我写作/口语话题提醒';
+      ? '🔼 收起话题情境提示'
+      : '💡 展开更多写作/口语话题提示';
 
     if (item.allHints.length) {
       hintsBox.innerHTML = item.allHints.map(h => `<div class="corpus-hint-item">${esc(h)}</div>`).join('');
@@ -2831,7 +3630,7 @@
     const bannerIcon = verdict === 'pass' ? '✅' : (verdict === 'wrong_usage' ? '❌' : '⚠️');
     const bannerLabel = grade.score_label || (
       verdict === 'pass'
-        ? '通过（可标为「能造句」）'
+        ? '通过（可标为「已用熟」）'
         : (verdict === 'wrong_usage' ? '语块用法需修正' : '语块用对，但句中有小语法错')
     );
 
@@ -2842,7 +3641,7 @@
     box.innerHTML = `
       <div class="verdict-banner ${bannerCls}">
         <span>${bannerIcon} ${esc(bannerLabel)}</span>
-        ${item.status !== 'mastered' ? `<button type="button" class="btn xs teal" data-mark-mastered-next="${esc(item.id)}">✅ 标为「能造句」并练下一个</button>` : `<button type="button" class="btn xs outline" data-jump-next-corpus="1">⏭️ 抽下一个</button>`}
+        ${item.status !== 'mastered' ? `<button type="button" class="btn xs teal" data-mark-mastered-next="${esc(item.id)}">✅ 标为「已用熟」并练下一个</button>` : `<button type="button" class="btn xs outline" data-jump-next-corpus="1">⏭️ 抽下一个</button>`}
       </div>
 
       ${grade.chunk_check ? `<div style="font-size:13px; font-weight:600; color:var(--ink);">🔎 语块核查：${esc(grade.chunk_check)}</div>` : ''}
@@ -2882,17 +3681,24 @@
     const all = getAllCorpusItems();
     const target = all.find(x => x.id === id);
     if (!target) return;
-    const prog = ensureCorpusProgress(id, target.status);
+    const prog = ensureCorpusProgress(id, target.status, target.masteredDate);
     const next = forceStatus || (prog.status === 'mastered' ? 'todo' : 'mastered');
     prog.status = next;
+    if (next === 'mastered') {
+      prog.masteredDate = prog.masteredDate || shortMonthDayStr();
+    } else {
+      prog.masteredDate = '';
+    }
     prog.updatedAt = Date.now();
     saveStore();
     renderCorpusStudio(true);
+    renderWritingTodayMenu(false);
+    renderNotebookTodayMenu(false);
     if (next === 'mastered') {
       pulseDoodleBump();
-      showToast(`✅ 已标为「能造句」：${target.term}`);
+      showToast(`✅ 已标为「已用熟（${prog.masteredDate}）」：${target.term}`);
     } else {
-      showToast(`⏳ 已改回「待造句」：${target.term}`);
+      showToast(`⏳ 已改回「待使用」：${target.term}`);
     }
   }
 
@@ -2904,7 +3710,7 @@
       pool = all.filter(x => x.status === 'mastered' && x.id !== ui.activeCorpusId);
       if (!pool.length) pool = all.filter(x => x.status === 'mastered');
       if (!pool.length) {
-        showToast('目前还没有标为「能造句」的条目，先从「待造句」开始练吧！');
+        showToast('目前还没有标为「已用熟」的条目，先从「待使用」开始吧！');
         return;
       }
       // Reset status filter if it was hiding mastered
@@ -2917,13 +3723,13 @@
       pool = filteredTodos.length ? filteredTodos : all.filter(x => x.status === 'todo' && x.id !== ui.activeCorpusId);
       if (!pool.length) pool = all.filter(x => x.status === 'todo');
       if (!pool.length) {
-        showToast('🎉 太棒了！所有语块都已标为「能造句」，已随机抽一个供你防遗忘复查');
+        showToast('🎉 太棒了！所有语块都已核销为「已用熟」，已随机抽一个供你防遗忘复查');
         pool = all.filter(x => x.id !== ui.activeCorpusId);
       }
     }
     const chosen = pool[Math.floor(Math.random() * pool.length)] || all[0];
     selectCorpusItem(chosen.id, true);
-    showToast(poolMode === 'mastered' ? `🔄 防忘抽查：试着盲造「${chosen.term}」` : `🎲 已抽取：${chosen.term}`);
+    showToast(poolMode === 'mastered' ? `🔄 防忘抽查：试着换壳「${chosen.term}」` : `🎲 已抽取：${chosen.term}`);
   }
 
   function runCorpusSentenceGrade() {
@@ -2996,7 +3802,7 @@
         renderCorpusStudio(true);
         if (parsed.verdict === 'pass') {
           pulseDoodleBump();
-          showToast('✅ 造句通过！可点「标为能造句」进入下一个');
+          showToast('✅ 换壳改写无误！可点「标为已用熟」或等写作文实战自动核销');
         } else {
           showToast('📝 判分完成，请查看下方改错点');
         }
@@ -3245,6 +4051,469 @@
         </div>
       `;
     }).join('');
+  }
+
+  /* ================= 7D. Classroom Exercise Notebook (W1-W7 课堂习题本) ================= */
+  function getActiveNotebookChapter() {
+    ensureNotebookData(store);
+    const nb = store.notebook;
+    let ch = nb.chapters.find(c => c.id === nb.activeChapterId);
+    if (!ch) {
+      ch = nb.chapters[0];
+      nb.activeChapterId = ch.id;
+    }
+    return ch;
+  }
+
+  function getActiveNotebookPage() {
+    const ch = getActiveNotebookChapter();
+    const nb = store.notebook;
+    const savedPid = nb.activePageByChapter[ch.id];
+    let page = ch.pages.find(p => p.id === savedPid);
+    if (!page) {
+      page = ch.pages[0];
+      nb.activePageByChapter[ch.id] = page.id;
+    }
+    return page;
+  }
+
+  function renderNotebookStudio() {
+    ensureNotebookData(store);
+    const nb = store.notebook;
+    const activeCh = getActiveNotebookChapter();
+    const activeKind = activeCh.kind === 't2' ? 't2' : 't1';
+    nb.activeKind = activeKind;
+    const schema = NOTEBOOK_SCHEMAS[activeKind];
+    const activePage = getActiveNotebookPage();
+
+    // 0. 小作文 / 大作文 顶部切换高亮
+    document.querySelectorAll('#nbKindSwitch [data-nb-kind]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.nbKind === activeKind);
+    });
+
+    // 1. 左侧过滤展示当前大类（小作文 W1-W7 或 大作文 T2-1~T2-5）下的章节
+    const chBox = $('nbChaptersList');
+    if (chBox) {
+      const statusMap = {
+        todo:  { label: '未开始', cls: '' },
+        doing: { label: '学习中', cls: 'st-doing' },
+        done:  { label: '已完成', cls: 'st-done' }
+      };
+      const visibleChapters = nb.chapters.filter(c => (c.kind || 't1') === activeKind);
+      chBox.innerHTML = visibleChapters.map(ch => {
+        const isActive = ch.id === activeCh.id;
+        const st = statusMap[ch.status] || statusMap.todo;
+        const isCustom = !DEFAULT_NOTEBOOK_CHAPTERS.some(d => d.id === ch.id);
+        return `
+          <div class="nb-chapter-item ${isActive ? 'active' : ''}" data-nb-chapter="${esc(ch.id)}" role="option" aria-selected="${isActive}">
+            <div class="nb-ch-left">
+              <span class="nb-ch-code">${esc(ch.code || '•')}</span>
+              <span class="nb-ch-title" title="${esc(ch.title)}">${esc(ch.title)}</span>
+            </div>
+            <div class="nb-ch-right">
+              <button type="button" class="nb-status-tag ${st.cls}" data-nb-cycle-status="${esc(ch.id)}" title="点击切换：未开始 → 学习中 → 已完成">${st.label}</button>
+              ${isCustom ? `<button type="button" class="btn xs ghost danger-text" style="padding:1px 5px;" data-nb-del-chapter="${esc(ch.id)}" title="删除该自定义分类">✕</button>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 2. 右侧练习页签
+    const tabsBox = $('nbPageTabs');
+    if (tabsBox) {
+      tabsBox.innerHTML = activeCh.pages.map((p, idx) => {
+        const isAct = p.id === activePage.id;
+        return `<button type="button" class="nb-page-pill ${isAct ? 'active' : ''}" data-nb-page="${esc(p.id)}">📄 练习 ${idx + 1}</button>`;
+      }).join('') + `<button type="button" class="btn xs ghost" data-nb-new-page="1" title="在「${esc(activeCh.title)}」下再新建一页">+ 新一页</button>`;
+    }
+
+    const titleInp = $('nbPageTitleInput');
+    if (titleInp && document.activeElement !== titleInp) {
+      titleInp.value = activePage.title || '';
+    }
+    const dateLbl = $('nbPageDateLabel');
+    if (dateLbl) dateLbl.textContent = activePage.date || todayStr();
+
+    // 3. 题目与图表区 + Simon 4段式节奏速查表动态切换
+    if ($('nbPromptHeaderLabel')) $('nbPromptHeaderLabel').textContent = schema.promptHeader;
+    const noteInp = $('nbPromptNoteInput');
+    if (noteInp) {
+      noteInp.setAttribute('data-placeholder', schema.promptPlaceholder);
+      if (document.activeElement !== noteInp) {
+        noteInp.innerHTML = activePage.promptNoteHtml || plainTextToSafeRichHtml(activePage.promptNote || '');
+      }
+    }
+
+    renderNotebookGallery(activePage, activeKind);
+
+    if ($('nbRhythmSummaryTitle')) $('nbRhythmSummaryTitle').textContent = schema.rhythmSummary;
+    if ($('nbRhythmTableWrap')) $('nbRhythmTableWrap').innerHTML = schema.rhythmTableHtml;
+
+    // 4. 四段标题、Phases 标签、规则提示与输入框内容同步
+    normalizeNotebookPageSections(activePage);
+    const domSecIds = [
+      { idx: 0, elId: 'nbSecIntro',    lblId: 'nbLabelSec1', phId: 'nbPhaseSec1', rlId: 'nbRuleSec1' },
+      { idx: 1, elId: 'nbSecOverview', lblId: 'nbLabelSec2', phId: 'nbPhaseSec2', rlId: 'nbRuleSec2' },
+      { idx: 2, elId: 'nbSecDetails3', lblId: 'nbLabelSec3', phId: 'nbPhaseSec3', rlId: 'nbRuleSec3' },
+      { idx: 3, elId: 'nbSecDetails4', lblId: 'nbLabelSec4', phId: 'nbPhaseSec4', rlId: 'nbRuleSec4' }
+    ];
+    domSecIds.forEach(row => {
+      const spec = schema.sections[row.idx];
+      if ($(row.lblId)) $(row.lblId).textContent = spec.label;
+      if ($(row.phId))  $(row.phId).textContent  = spec.phaseBadge;
+      if ($(row.rlId))  $(row.rlId).textContent  = spec.ruleNote;
+      const el = $(row.elId);
+      if (el) {
+        el.setAttribute('data-placeholder', spec.placeholder);
+        // 大作文第 2 段 (Body P1) 高度同主体段展开，大作文第 4 段 (Conclusion) 仅 1 phase 紧凑展示
+        const isLongBody = (activeKind === 't1' && (row.idx === 2 || row.idx === 3)) ||
+                           (activeKind === 't2' && (row.idx === 1 || row.idx === 2));
+        el.classList.toggle('nb-sec-body', isLongBody);
+        if (document.activeElement !== el) {
+          el.innerHTML = activePage.sectionsHtml[spec.key] || plainTextToSafeRichHtml(activePage.sections[spec.key] || '');
+        }
+      }
+    });
+
+    syncHighlighterToolbarUI();
+    updateNotebookWordCount(false);
+  }
+
+  function renderNotebookGallery(page, activeKind) {
+    const gal = $('nbImagesGallery');
+    const ph = $('nbDropPlaceholder');
+    if (!gal || !ph) return;
+    const imgs = Array.isArray(page.images) ? page.images : [];
+    const kind = activeKind || (getActiveNotebookChapter().kind || 't1');
+    if (!imgs.length) {
+      gal.classList.add('hidden');
+      gal.innerHTML = '';
+      // 小作文默认显示图表粘贴虚线框；大作文默认收起虚线框给题干留足空间（随时可点右上按钮或 Ctrl+V 贴图）
+      ph.classList.toggle('hidden', kind === 't2');
+      return;
+    }
+    ph.classList.add('hidden');
+    gal.classList.remove('hidden');
+    gal.innerHTML = imgs.map((src, idx) => `
+      <div class="nb-img-card">
+        <img src="${src}" alt="课堂题目图表 ${idx + 1}" data-nb-zoom-img="${idx}" title="点击放大查看高清原图" />
+        <button type="button" class="nb-img-del-btn" data-nb-del-img="${idx}" title="移除这张截图">✕ 移除</button>
+      </div>
+    `).join('');
+  }
+
+  function updateNotebookWordCount(fromTyping) {
+    const activeCh = getActiveNotebookChapter();
+    const activeKind = activeCh.kind === 't2' ? 't2' : 't1';
+    const schema = NOTEBOOK_SCHEMAS[activeKind];
+    const page = getActiveNotebookPage();
+    normalizeNotebookPageSections(page);
+    const s = page.sections;
+
+    const countElIds = ['nbCountIntro', 'nbCountOverview', 'nbCountDetails3', 'nbCountDetails4'];
+    let totalWords = 0;
+    let totalSentences = 0;
+    const breakdownParts = [];
+
+    schema.sections.forEach((spec, idx) => {
+      const txt = s[spec.key] || '';
+      const words = countEnglishWords(txt);
+      const sents = countEnglishSentences(txt);
+      totalWords += words;
+      totalSentences += sents;
+      breakdownParts.push(`${spec.label} ${words}`);
+
+      const badge = $(countElIds[idx]);
+      if (badge) {
+        const phaseHit = sents >= spec.minPhases && sents <= spec.maxPhases;
+        badge.textContent = activeKind === 't1'
+          ? `${sents} 句 · ${words} / ~${spec.approxWords} 词`
+          : `${sents} / ${spec.maxPhases} phases · ${words} 词`;
+        badge.classList.toggle('phase-ok', phaseHit && words > 0);
+      }
+    });
+
+    const reached = totalWords >= schema.targetTotalWords;
+
+    const bd = $('nbBreakdownText');
+    if (bd) {
+      bd.textContent = `${breakdownParts.join(' · ')} ｜ 共 ${totalSentences} 句（目标 ${schema.totalPhasesHint}）`;
+    }
+
+    const btmPill = $('nbTotalBottomPill');
+    if (btmPill) {
+      btmPill.textContent = `Total: ${totalWords} 词（${schema.idealWordsHint}）`;
+      btmPill.classList.toggle('reached', reached);
+    }
+
+    const topPill = $('nbWordCountPill');
+    if (topPill) {
+      topPill.textContent = `Total: ${totalWords} 词`;
+      topPill.classList.toggle('reached', reached);
+    }
+
+    renderNotebookTodayMenu(Boolean(fromTyping));
+  }
+
+  /* ---- 🖍️ 课堂习题本三色荧光笔与取消高亮引擎 ---- */
+  function syncHighlighterToolbarUI() {
+    const mode = ui.activeHighlighterPen || '';
+    const studio = $('ieltsNotebookStudio');
+    if (studio) studio.setAttribute('data-pen-mode', mode);
+
+    document.querySelectorAll('#nbHighlighterBar [data-hl-pen]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.hlPen === mode);
+    });
+
+    const hintEl = $('nbHighlighterHint');
+    if (hintEl) {
+      const nameMap = {
+        green: '🟩 荧光绿',
+        yellow: '🟨 荧光黄',
+        pink: '🩷 荧光粉',
+        clear: '🧽 取消高亮橡皮'
+      };
+      if (mode === 'clear') {
+        hintEl.textContent = '正在使用【橡皮】：直接点击或拖选已高亮的词即可擦除（再点一次或按 Esc 放下）';
+      } else if (nameMap[mode]) {
+        hintEl.textContent = `已握住【${nameMap[mode]}】：鼠标拖选任意文字松手即上色（再点一次或按 Esc 放下）`;
+      } else {
+        hintEl.textContent = '选词后点颜色即可标记；也可先点亮某支笔连续划词';
+      }
+    }
+  }
+
+  function persistRichEditorToStore(editorEl) {
+    if (!editorEl) return;
+    // 若删空只剩浏览器残留空 <br>，彻底清空使占位提示重现
+    if (!(editorEl.textContent || '').trim() && !editorEl.querySelector('mark')) {
+      if (editorEl.innerHTML !== '') editorEl.innerHTML = '';
+    }
+    const cleanHtml = sanitizeNotebookRichHtml(editorEl.innerHTML);
+    const plainTxt = extractPlainFromRichEl(editorEl);
+
+    const ch = getActiveNotebookChapter();
+    const page = getActiveNotebookPage();
+    normalizeNotebookPageSections(page);
+
+    const secKey = editorEl.dataset.nbSec;
+    if (secKey) {
+      page.sections[secKey] = plainTxt;
+      page.sectionsHtml[secKey] = cleanHtml;
+      normalizeNotebookPageSections(page);
+      page.updatedAt = Date.now();
+      if (ch.status === 'todo' && plainTxt.trim().length > 0) {
+        ch.status = 'doing';
+        ch.updatedAt = Date.now();
+        renderNotebookStudio();
+        renderNotebookTodayMenu(true);
+      } else {
+        updateNotebookWordCount(true);
+      }
+      saveStore();
+    } else if (editorEl.dataset.nbRich === 'promptNote') {
+      page.promptNote = plainTxt;
+      page.promptNoteHtml = cleanHtml;
+      page.updatedAt = Date.now();
+      saveStore();
+    }
+  }
+
+  function normalizeMarksInEditor(editorEl) {
+    if (!editorEl) return;
+    // 1) 移除空 mark 并拍平任何嵌套 mark
+    editorEl.querySelectorAll('mark.hl-mark mark.hl-mark').forEach(nested => {
+      const parent = nested.parentNode;
+      while (nested.firstChild) parent.insertBefore(nested.firstChild, nested);
+      nested.remove();
+    });
+    editorEl.querySelectorAll('mark.hl-mark').forEach(m => {
+      if (!m.textContent && !m.querySelector('br')) m.remove();
+    });
+    editorEl.normalize();
+    // 2) 合并相邻且同色的 mark
+    const marks = Array.from(editorEl.querySelectorAll('mark.hl-mark'));
+    marks.forEach(m => {
+      if (!m.isConnected) return;
+      let next = m.nextSibling;
+      while (next && next.nodeType === 1 && next.tagName.toLowerCase() === 'mark' && next.getAttribute('data-hl') === m.getAttribute('data-hl')) {
+        while (next.firstChild) m.appendChild(next.firstChild);
+        const toRemove = next;
+        next = next.nextSibling;
+        toRemove.remove();
+      }
+    });
+    editorEl.normalize();
+  }
+
+  function wrapFragmentTextWithMark(frag, color) {
+    const out = document.createDocumentFragment();
+    Array.from(frag.childNodes).forEach(node => {
+      if (node.nodeType === 3) {
+        if (node.nodeValue) {
+          const m = document.createElement('mark');
+          m.className = 'hl-mark';
+          m.setAttribute('data-hl', color);
+          m.textContent = node.nodeValue;
+          out.appendChild(m);
+        }
+      } else if (node.nodeType === 1) {
+        const tag = node.tagName.toLowerCase();
+        if (tag === 'br') {
+          out.appendChild(node.cloneNode(false));
+        } else if (tag === 'mark') {
+          // 剥除旧颜色再按新颜色包裹内部节点
+          const innerFrag = document.createDocumentFragment();
+          while (node.firstChild) innerFrag.appendChild(node.firstChild);
+          out.appendChild(wrapFragmentTextWithMark(innerFrag, color));
+        } else {
+          const innerFrag = document.createDocumentFragment();
+          while (node.firstChild) innerFrag.appendChild(node.firstChild);
+          out.appendChild(wrapFragmentTextWithMark(innerFrag, color));
+        }
+      }
+    });
+    return out;
+  }
+
+  function unwrapMarksInFragment(frag) {
+    const out = document.createDocumentFragment();
+    Array.from(frag.childNodes).forEach(node => {
+      if (node.nodeType === 1 && node.tagName.toLowerCase() === 'mark') {
+        const sub = document.createDocumentFragment();
+        while (node.firstChild) sub.appendChild(node.firstChild);
+        out.appendChild(unwrapMarksInFragment(sub));
+      } else {
+        out.appendChild(node);
+      }
+    });
+    return out;
+  }
+
+  function unwrapSingleMarkElement(markEl) {
+    const editorEl = markEl?.closest('.nb-rich-editor');
+    if (!markEl || !editorEl) return false;
+    const parent = markEl.parentNode;
+    while (markEl.firstChild) parent.insertBefore(markEl.firstChild, markEl);
+    markEl.remove();
+    normalizeMarksInEditor(editorEl);
+    persistRichEditorToStore(editorEl);
+    return true;
+  }
+
+  function applyHighlightOnCurrentSelection(color) {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return false;
+    const range = sel.getRangeAt(0);
+    const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const endEl = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement;
+    const editorEl = startEl?.closest('#ieltsNotebookStudio .nb-rich-editor');
+    if (!editorEl || editorEl !== endEl?.closest('#ieltsNotebookStudio .nb-rich-editor')) {
+      return false;
+    }
+
+    // 情况 1：没有拖选文字（光标仅点在某处），若点的是「取消高亮」且光标正好在某个高亮块里，直接整块取消高亮！
+    if (range.collapsed) {
+      if (color === 'clear') {
+        const hitMark = startEl?.closest('mark.hl-mark');
+        if (hitMark && editorEl.contains(hitMark)) {
+          return unwrapSingleMarkElement(hitMark);
+        }
+      }
+      return false;
+    }
+
+    // 情况 2：有拖选文字
+    const ancEl = range.commonAncestorContainer.nodeType === 1
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentElement;
+    const enclosingMark = ancEl?.closest('mark.hl-mark');
+
+    // 若选区完全落在同一个同色高亮块内且再次点了同一种颜色 -> 智能切换为取消该选区的高亮！
+    let effectiveAction = color;
+    if (color !== 'clear' && enclosingMark && editorEl.contains(enclosingMark) && enclosingMark.getAttribute('data-hl') === color) {
+      effectiveAction = 'clear';
+    }
+
+    if (enclosingMark && editorEl.contains(enclosingMark)) {
+      const origColor = enclosingMark.getAttribute('data-hl');
+      const beforeRange = document.createRange();
+      beforeRange.selectNodeContents(enclosingMark);
+      beforeRange.setEnd(range.startContainer, range.startOffset);
+      const beforeFrag = beforeRange.extractContents();
+
+      const midFrag = range.extractContents();
+
+      const afterRange = document.createRange();
+      afterRange.selectNodeContents(enclosingMark);
+      const afterFrag = afterRange.extractContents();
+
+      const replacement = document.createDocumentFragment();
+      if (beforeFrag.textContent || beforeFrag.querySelector?.('br')) {
+        replacement.appendChild(wrapFragmentTextWithMark(beforeFrag, origColor));
+      }
+      if (effectiveAction === 'clear') {
+        replacement.appendChild(unwrapMarksInFragment(midFrag));
+      } else {
+        replacement.appendChild(wrapFragmentTextWithMark(midFrag, effectiveAction));
+      }
+      if (afterFrag.textContent || afterFrag.querySelector?.('br')) {
+        replacement.appendChild(wrapFragmentTextWithMark(afterFrag, origColor));
+      }
+      enclosingMark.replaceWith(replacement);
+    } else {
+      const extracted = range.extractContents();
+      const processed = effectiveAction === 'clear'
+        ? unwrapMarksInFragment(extracted)
+        : wrapFragmentTextWithMark(extracted, effectiveAction);
+      range.insertNode(processed);
+    }
+
+    sel.removeAllRanges();
+    normalizeMarksInEditor(editorEl);
+    persistRichEditorToStore(editorEl);
+    return true;
+  }
+
+  function handleNotebookImageFile(file) {
+    if (!file || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = function (ev) {
+      const img = new Image();
+      img.onload = function () {
+        const maxDim = 1120;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+          else { w = Math.round((w * maxDim) / h); h = maxDim; }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+
+        const ch = getActiveNotebookChapter();
+        const page = getActiveNotebookPage();
+        page.images = Array.isArray(page.images) ? page.images : [];
+        page.images.push(compressed);
+        page.updatedAt = Date.now();
+        if (ch.status === 'todo') {
+          ch.status = 'doing';
+          ch.updatedAt = Date.now();
+        }
+        saveStore();
+        renderNotebookStudio();
+        showToast('📈 图表截图已贴入本页并自动保存！');
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
   }
 
   function addCardToVault(cardObj, silent) {
@@ -3725,11 +4994,11 @@
       btn.addEventListener('click', () => switchMode(btn.dataset.mode));
     });
 
-    // IELTS Task Switcher (T2 / T1 / Speaking / Personal Corpus Studio / Error Log)
+    // IELTS Task Switcher (Notebook / T2 / T1 / Speaking / Personal Corpus Studio / Error Log)
     document.querySelectorAll('.task-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const newTask = btn.dataset.task;
-        if (newTask === 'corpus' || newTask === 'errlog') {
+        if (newTask === 'corpus' || newTask === 'errlog' || newTask === 'notebook') {
           store.ieltsSubView = newTask;
           saveStore();
           syncIeltsSubView();
@@ -3739,7 +5008,11 @@
         store.ieltsSubView = 'writing';
         const d = getActiveDraft();
         if (!d.question.trim() && !d.draft.trim() && !d.imageDataUrl && !d.ideasResult && !d.reviewResult) {
-          d.taskType = newTask;
+          if (d.taskType !== newTask) {
+            d.taskType = newTask;
+            d.targetChunkIds = [];
+            ui.writingMenuPeekId = '';
+          }
           saveStore();
           renderActiveDraftToEditor();
           syncIeltsSubView();
@@ -3892,14 +5165,23 @@
     });
 
     document.addEventListener('paste', e => {
+      if (store.activeMode !== 'ielts') return;
+      const isNb = store.ieltsSubView === 'notebook';
       const d = getActiveDraft();
-      if (store.activeMode !== 'ielts' || d.taskType !== 't1') return;
+      const isT1 = store.ieltsSubView === 'writing' && d.taskType === 't1';
+      if (!isNb && !isT1) return;
+
       const items = e.clipboardData && e.clipboardData.items;
       if (!items) return;
       for (let i = 0; i < items.length; i++) {
         if (items[i].type.indexOf('image') !== -1) {
           const file = items[i].getAsFile();
-          if (file) { e.preventDefault(); handleImageFile(file); break; }
+          if (file) {
+            e.preventDefault();
+            if (isNb) handleNotebookImageFile(file);
+            else handleImageFile(file);
+            break;
+          }
         }
       }
     });
@@ -4023,24 +5305,37 @@
         return;
       }
       switchRightPanel('review');
+      const targetChunks = ensureTargetChunksOnHolder(d, d.taskType || 't2').map(ck => ({
+        id: ck.id,
+        term: ck.term,
+        zh: ck.zh,
+        example: ck.example
+      }));
       const promptText = Prompts.buildReviewPrompt({
         taskType: d.taskType, speakingPart: d.speakingPart, targetBand: d.targetBand,
-        question: d.question, draft: d.draft, hasImage: Boolean(d.taskType === 't1' && d.imageDataUrl)
+        question: d.question, draft: d.draft, hasImage: Boolean(d.taskType === 't1' && d.imageDataUrl),
+        targetChunks
       });
 
       runAiWorkflow({
-        title: '考官四维诊断与保原意升级',
+        title: '考官四维诊断与今日点菜语块核销',
         promptText, imageDataUrl: d.taskType === 't1' ? d.imageDataUrl : '',
         loadingEl: $('ieltsLoadingBox'), loadingTextEl: $('ieltsLoadingText'),
-        loadingMsg: '考官正在逐句对比并提炼地道词伙...',
+        loadingMsg: '考官正在逐句改错并核验「今日点菜」语块...',
         onSuccess: parsed => {
+          const newlyMastered = applyReviewTargetChunksAutoMastery(d, parsed);
           d.reviewResult = parsed;
           recordReviewErrorsToLog(d, parsed);
           saveStore();
           updateErrorLogBadge();
           renderReviewOutput(parsed);
           updateUntangleLoom();
-          showToast('🎯 考官四维精修已生成，错句已自动归入「纠错复盘本」');
+          if (newlyMastered.length > 0) {
+            if (fx.spawnCelebrationBurst) fx.spawnCelebrationBurst(54, 34);
+            showToast(`🎉 今日点菜语块「${newlyMastered.join('、')}」用对了！已自动核销为「已用熟（${shortMonthDayStr()}）」`);
+          } else {
+            showToast('🎯 考官四维精修已生成，错句已自动归入「纠错复盘本」');
+          }
         }
       });
     });
@@ -4180,9 +5475,92 @@
 
     if ($('btnPeekCorpusExample')) {
       $('btnPeekCorpusExample').addEventListener('click', () => {
-        ui.peekExample = !ui.peekExample;
+        ui.hideCorpusExample = !ui.hideCorpusExample;
         renderCorpusFocusPanel(true);
       });
+    }
+
+    if ($('btnFillShellFrame')) {
+      $('btnFillShellFrame').addEventListener('click', () => {
+        const item = getAllCorpusItems().find(x => x.id === ui.activeCorpusId);
+        if (item) {
+          fillShellFrameIntoCorpusInput(item);
+          showToast('🐚 句架已填入，直接把高亮的 [ ] 改成你熟悉的词即可！');
+        }
+      });
+    }
+
+    if ($('corpusShellSwapsList')) {
+      $('corpusShellSwapsList').addEventListener('click', e => {
+        const chip = e.target.closest('[data-pick-shell-swap]');
+        if (!chip) return;
+        const item = getAllCorpusItems().find(x => x.id === ui.activeCorpusId);
+        if (!item) return;
+        const inp = $('corpusSentenceInput');
+        if (inp && !inp.value.trim()) {
+          fillShellFrameIntoCorpusInput(item);
+        } else if (inp) {
+          inp.focus();
+        }
+        const hintStr = chip.dataset.pickShellSwap || '';
+        showToast(`💡 替换灵感：${hintStr}`);
+      });
+    }
+
+    // 🎯 写作工作台 & 课堂习题本「今日点菜」交互委托（偷看原例句 / 单个换词 / 换一组 / 一键核销）
+    [$('todayMenuBar'), $('nbTodayMenuBar')].forEach(bar => {
+      if (!bar) return;
+      bar.addEventListener('click', e => {
+        const peekBtn = e.target.closest('[data-menu-peek-id]');
+        if (peekBtn) {
+          const scope = peekBtn.dataset.menuScope;
+          const cid = peekBtn.dataset.menuPeekId;
+          const key = scope === 'notebook' ? 'nbMenuPeekId' : 'writingMenuPeekId';
+          ui[key] = (ui[key] === cid) ? '' : cid;
+          if (scope === 'notebook') renderNotebookTodayMenu(false);
+          else renderWritingTodayMenu(false);
+          return;
+        }
+        const swapBtn = e.target.closest('[data-menu-swap-slot]');
+        if (swapBtn) {
+          swapMenuChunkSlot(swapBtn.dataset.menuScope, Number(swapBtn.dataset.menuSwapSlot));
+          return;
+        }
+        const masterBtn = e.target.closest('[data-menu-master-id]');
+        if (masterBtn) {
+          const cid = masterBtn.dataset.menuMasterId;
+          const res = markChunkMasteredWithTodayDate(cid);
+          if (res) {
+            saveStore();
+            updateCorpusBadges();
+            renderNotebookTodayMenu(false);
+            renderWritingTodayMenu(false);
+            pulseDoodleBump();
+            showToast(`🎉 已核销为「已用熟（${res.date}）」：${res.term}`);
+          }
+          return;
+        }
+        const insBtn = e.target.closest('[data-menu-insert-snippet]');
+        if (insBtn) {
+          insertIntoDraftEditor(insBtn.dataset.menuInsertSnippet, false);
+          showToast('已将语块核心词插入正文光标处');
+          return;
+        }
+        const closePeekBtn = e.target.closest('[data-menu-close-peek]');
+        if (closePeekBtn) {
+          const scope = closePeekBtn.dataset.menuClosePeek;
+          ui[scope === 'notebook' ? 'nbMenuPeekId' : 'writingMenuPeekId'] = '';
+          if (scope === 'notebook') renderNotebookTodayMenu(false);
+          else renderWritingTodayMenu(false);
+        }
+      });
+    });
+
+    if ($('btnRefreshAllMenuChunks')) {
+      $('btnRefreshAllMenuChunks').addEventListener('click', () => refreshAllMenuChunks('writing'));
+    }
+    if ($('btnNbRefreshAllMenuChunks')) {
+      $('btnNbRefreshAllMenuChunks').addEventListener('click', () => refreshAllMenuChunks('notebook'));
     }
 
     if ($('btnToggleCorpusHints')) {
@@ -4500,6 +5878,328 @@
     document.addEventListener('visibilitychange', autoPullOnResume);
     window.addEventListener('focus', autoPullOnResume);
 
+    /* ---- Classroom Exercise Notebook (Task 1 & Task 2) Events ---- */
+    if ($('nbKindSwitch')) {
+      $('nbKindSwitch').addEventListener('click', e => {
+        const btn = e.target.closest('[data-nb-kind]');
+        if (!btn) return;
+        const targetKind = btn.dataset.nbKind === 't2' ? 't2' : 't1';
+        ensureNotebookData(store);
+        store.notebook.activeKind = targetKind;
+        const curCh = getActiveNotebookChapter();
+        if ((curCh.kind || 't1') !== targetKind) {
+          const firstOfKind = store.notebook.chapters.find(c => (c.kind || 't1') === targetKind);
+          if (firstOfKind) store.notebook.activeChapterId = firstOfKind.id;
+        }
+        saveStore();
+        renderNotebookStudio();
+      });
+    }
+
+    if ($('nbChaptersList')) {
+      $('nbChaptersList').addEventListener('click', e => {
+        const stBtn = e.target.closest('[data-nb-cycle-status]');
+        if (stBtn) {
+          e.stopPropagation();
+          const ch = store.notebook.chapters.find(c => c.id === stBtn.dataset.nbCycleStatus);
+          if (ch) {
+            const order = ['todo', 'doing', 'done'];
+            const next = order[(order.indexOf(ch.status || 'todo') + 1) % order.length];
+            ch.status = next;
+            ch.updatedAt = Date.now();
+            saveStore();
+            renderNotebookStudio();
+          }
+          return;
+        }
+        const delChBtn = e.target.closest('[data-nb-del-chapter]');
+        if (delChBtn) {
+          e.stopPropagation();
+          const cid = delChBtn.dataset.nbDelChapter;
+          const curKind = store.notebook.activeKind || 't1';
+          store.notebook.chapters = store.notebook.chapters.filter(c => c.id !== cid);
+          if (store.notebook.activeChapterId === cid) {
+            const fallback = store.notebook.chapters.find(c => (c.kind || 't1') === curKind) || store.notebook.chapters[0];
+            if (fallback) store.notebook.activeChapterId = fallback.id;
+          }
+          saveStore();
+          renderNotebookStudio();
+          showToast('已删除该分类章节');
+          return;
+        }
+        const row = e.target.closest('[data-nb-chapter]');
+        if (row) {
+          store.notebook.activeChapterId = row.dataset.nbChapter;
+          saveStore();
+          renderNotebookStudio();
+        }
+      });
+    }
+
+    if ($('btnNbAddChapter')) {
+      $('btnNbAddChapter').addEventListener('click', () => {
+        const bar = $('nbAddChapterBar');
+        if (!bar) return;
+        const willShow = bar.classList.contains('hidden');
+        bar.classList.toggle('hidden', !willShow);
+        if (willShow) {
+          const curKind = store.notebook?.activeKind === 't2' ? 't2' : 't1';
+          const sameKindCount = (store.notebook?.chapters || []).filter(c => (c.kind || 't1') === curKind).length;
+          $('nbNewChapterCode').value = curKind === 't2' ? `T2-${sameKindCount + 1}` : `W${sameKindCount + 1}`;
+          $('nbNewChapterTitle').value = '';
+          $('nbNewChapterTitle').placeholder = curKind === 't2' ? '例如：大作文 · 教育话题专项' : '例如：小作文 · 动态混合图';
+          $('nbNewChapterTitle').focus();
+        }
+      });
+    }
+
+    if ($('btnNbConfirmAddChapter')) {
+      $('btnNbConfirmAddChapter').addEventListener('click', () => {
+        const curKind = store.notebook?.activeKind === 't2' ? 't2' : 't1';
+        const code = ($('nbNewChapterCode').value || '').trim() || (curKind === 't2' ? 'T2' : 'W');
+        const title = ($('nbNewChapterTitle').value || '').trim();
+        if (!title) {
+          showToast('请输入新分类名称');
+          $('nbNewChapterTitle').focus();
+          return;
+        }
+        const newCh = {
+          id: uid('nb_ch'),
+          kind: curKind,
+          code,
+          title,
+          status: 'todo',
+          updatedAt: Date.now(),
+          pages: [createBlankNotebookPage(title, 1)]
+        };
+        store.notebook.chapters.push(newCh);
+        store.notebook.activeChapterId = newCh.id;
+        store.notebook.activePageByChapter[newCh.id] = newCh.pages[0].id;
+        $('nbAddChapterBar')?.classList.add('hidden');
+        saveStore();
+        renderNotebookStudio();
+        showToast(`📓 已新增${curKind === 't2' ? '大作文' : '小作文'}分类：${code} ${title}`);
+      });
+    }
+
+    const addNewPageToActiveChapter = () => {
+      const ch = getActiveNotebookChapter();
+      const fresh = createBlankNotebookPage(ch.title, ch.pages.length + 1);
+      ch.pages.push(fresh);
+      store.notebook.activePageByChapter[ch.id] = fresh.id;
+      saveStore();
+      renderNotebookStudio();
+      showToast(`📄 已在「${ch.title}」下新增第 ${ch.pages.length} 页练习`);
+    };
+
+    if ($('btnNbAddPage')) {
+      $('btnNbAddPage').addEventListener('click', addNewPageToActiveChapter);
+    }
+
+    if ($('nbPageTabs')) {
+      $('nbPageTabs').addEventListener('click', e => {
+        const addBtn = e.target.closest('[data-nb-new-page]');
+        if (addBtn) {
+          addNewPageToActiveChapter();
+          return;
+        }
+        const tab = e.target.closest('[data-nb-page]');
+        if (tab) {
+          const ch = getActiveNotebookChapter();
+          store.notebook.activePageByChapter[ch.id] = tab.dataset.nbPage;
+          saveStore();
+          renderNotebookStudio();
+        }
+      });
+    }
+
+    if ($('btnNbDeletePage')) {
+      $('btnNbDeletePage').addEventListener('click', () => {
+        const ch = getActiveNotebookChapter();
+        const page = getActiveNotebookPage();
+        if (ch.pages.length <= 1) {
+          page.promptNote = '';
+          page.promptNoteHtml = '';
+          page.images = [];
+          page.sections = { intro: '', overview: '', details3: '', details4: '' };
+          page.sectionsHtml = { intro: '', overview: '', details3: '', details4: '' };
+          page.content = '';
+          page.updatedAt = Date.now();
+          saveStore();
+          renderNotebookStudio();
+          showToast('已清空本页内容');
+          return;
+        }
+        ch.pages = ch.pages.filter(p => p.id !== page.id);
+        store.notebook.activePageByChapter[ch.id] = ch.pages[0].id;
+        saveStore();
+        renderNotebookStudio();
+        showToast('已删除该练习页');
+      });
+    }
+
+    if ($('nbPageTitleInput')) {
+      $('nbPageTitleInput').addEventListener('input', e => {
+        const page = getActiveNotebookPage();
+        page.title = e.target.value;
+        page.updatedAt = Date.now();
+        saveStore();
+      });
+    }
+
+    // 笔记本富文本编辑器（支持四段书写 + 题目备注 + 纯文本干净粘贴 + 握笔即划高亮）
+    document.querySelectorAll('#ieltsNotebookStudio .nb-rich-editor').forEach(richEl => {
+      richEl.addEventListener('input', () => {
+        persistRichEditorToStore(richEl);
+      });
+
+      richEl.addEventListener('paste', e => {
+        const items = e.clipboardData && e.clipboardData.items;
+        if (items) {
+          for (let i = 0; i < items.length; i++) {
+            if (items[i].type.indexOf('image') !== -1) {
+              // 图片粘贴交由全局图表贴入监听器处理
+              return;
+            }
+          }
+        }
+        // 文字粘贴统一清洗为纯文本，防止带入外部网页杂乱背景色和字体
+        e.preventDefault();
+        const plain = (e.clipboardData || window.clipboardData).getData('text/plain') || '';
+        if (plain) {
+          document.execCommand('insertText', false, plain);
+        }
+      });
+
+      richEl.addEventListener('mouseup', e => {
+        if (!ui.activeHighlighterPen) return;
+        if (ui.activeHighlighterPen === 'clear') {
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed) {
+            applyHighlightOnCurrentSelection('clear');
+            return;
+          }
+          const clickedMark = e.target.closest?.('mark.hl-mark');
+          if (clickedMark && richEl.contains(clickedMark)) {
+            unwrapSingleMarkElement(clickedMark);
+          }
+          return;
+        }
+        applyHighlightOnCurrentSelection(ui.activeHighlighterPen);
+      });
+
+      richEl.addEventListener('touchend', () => {
+        if (!ui.activeHighlighterPen) return;
+        setTimeout(() => {
+          applyHighlightOnCurrentSelection(ui.activeHighlighterPen);
+        }, 60);
+      });
+    });
+
+    // 荧光笔工具栏点击（mousedown 阻止失焦以保留用户当前选中的文字！）
+    if ($('nbHighlighterBar')) {
+      $('nbHighlighterBar').addEventListener('mousedown', e => {
+        if (e.target.closest('[data-hl-pen]')) {
+          e.preventDefault();
+        }
+      });
+
+      $('nbHighlighterBar').addEventListener('click', e => {
+        const btn = e.target.closest('[data-hl-pen]');
+        if (!btn) return;
+        const pen = btn.dataset.hlPen;
+
+        // 若当前在笔记本框内已有选中的文字（或点取消高亮且光标在高亮块内），优先直接对该选区执行上色/擦除！
+        const appliedImmediately = applyHighlightOnCurrentSelection(pen);
+        if (appliedImmediately) {
+          return;
+        }
+
+        // 若没有选中文字，则切换「握笔连续划词 / 橡皮点擦」模式
+        ui.activeHighlighterPen = (ui.activeHighlighterPen === pen) ? '' : pen;
+        syncHighlighterToolbarUI();
+      });
+    }
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && ui.activeHighlighterPen) {
+        ui.activeHighlighterPen = '';
+        syncHighlighterToolbarUI();
+      }
+    });
+
+    if ($('btnNbUploadChart')) {
+      $('btnNbUploadChart').addEventListener('click', () => $('nbChartFileInput')?.click());
+    }
+    if ($('nbDropPlaceholder')) {
+      $('nbDropPlaceholder').addEventListener('click', () => $('nbChartFileInput')?.click());
+    }
+    if ($('nbChartFileInput')) {
+      $('nbChartFileInput').addEventListener('change', e => {
+        const files = e.target.files;
+        if (files && files.length) {
+          Array.from(files).forEach(f => handleNotebookImageFile(f));
+        }
+        e.target.value = '';
+      });
+    }
+
+    const nbDrop = $('nbChartDropZone');
+    if (nbDrop) {
+      nbDrop.addEventListener('dragover', e => { e.preventDefault(); nbDrop.classList.add('dragover'); });
+      nbDrop.addEventListener('dragleave', () => nbDrop.classList.remove('dragover'));
+      nbDrop.addEventListener('drop', e => {
+        e.preventDefault();
+        nbDrop.classList.remove('dragover');
+        if (e.dataTransfer.files && e.dataTransfer.files.length) {
+          Array.from(e.dataTransfer.files).forEach(f => handleNotebookImageFile(f));
+        }
+      });
+    }
+
+    if ($('nbImagesGallery')) {
+      $('nbImagesGallery').addEventListener('click', e => {
+        const delBtn = e.target.closest('[data-nb-del-img]');
+        if (delBtn) {
+          const idx = Number(delBtn.dataset.nbDelImg);
+          const page = getActiveNotebookPage();
+          if (Array.isArray(page.images)) {
+            page.images.splice(idx, 1);
+            page.updatedAt = Date.now();
+            saveStore();
+            renderNotebookGallery(page);
+          }
+          return;
+        }
+        const zoomImg = e.target.closest('[data-nb-zoom-img]');
+        if (zoomImg) {
+          const idx = Number(zoomImg.dataset.nbZoomImg);
+          const page = getActiveNotebookPage();
+          const src = page.images?.[idx];
+          if (src) {
+            $('lightboxImg').src = src;
+            openModal('imgLightboxModal');
+          }
+        }
+      });
+    }
+
+    if ($('btnNbCopyMyText')) {
+      $('btnNbCopyMyText').addEventListener('click', () => {
+        const page = getActiveNotebookPage();
+        normalizeNotebookPageSections(page);
+        const txt = (page.content || '').trim();
+        if (!txt) {
+          showToast('当前页还没有写内容哦');
+          $('nbSecIntro')?.focus();
+          return;
+        }
+        navigator.clipboard.writeText(txt).then(() => {
+          showToast('📋 已将四段合成完整正文复制，可直接发给辅课 AI！');
+        }).catch(() => {});
+      });
+    }
+
     /* ---- Dated Error & Review Log Events ---- */
     if ($('errLogDateSelect')) {
       $('errLogDateSelect').addEventListener('change', e => {
@@ -4765,6 +6465,7 @@
           if (!store.corpusProgress || typeof store.corpusProgress !== 'object') store.corpusProgress = {};
           if (!Array.isArray(store.customCorpus)) store.customCorpus = [];
           if (!Array.isArray(store.errorLog)) store.errorLog = [];
+          ensureNotebookData(store);
           saveStore();
           renderActiveDraftToEditor();
           syncIeltsSubView();
@@ -5102,7 +6803,9 @@
     renderWeatherBadgesAndSyncScene();
     refreshAllWeather(false);
     setInterval(() => refreshAllWeather(false), 30 * 60 * 1000);
+    setInterval(updatePzhClockAndBadge, 15 * 1000);
 
+    syncInitialCorpusMasteryFromVault();
     backfillExistingErrorsToLog();
     const bootstrappedFromHash = checkUrlHashSyncLogin();
     updateChannelBadge();
